@@ -1,0 +1,15 @@
+# 运行数据与导出物（可重新生成）
+data/
+backend/data/
+.env
+web/.env.local
+
+# Python
+backend/.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Node / Next.js
+web/node_modules/
+web/.next/

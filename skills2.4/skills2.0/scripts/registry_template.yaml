@@ -1,0 +1,200 @@
+# registry.yaml —— 研报全局口径登记表（唯一真源 / SSOT）
+# 用法：复制到项目目录，替换为本次标的的真实取值；正文用 {{KEY}} 引用。
+# 校验：python scripts/validate_report.py 报告.docx --registry registry.yaml --sources sources.yaml --strict
+# 说明：vars[].source 里填的 "S3"/"S19" 是指向 sources.yaml 的键（该文件管"证"：原文摘录+定位+链接）。
+
+meta:
+  ticker: "000000.SZ"
+  name: "某某公司"
+  report_type: "公司深度/首次覆盖"        # 或 "行业深度"
+  t0_data_cutoff: "2026-12-09"            # T0 数据截止日（所有行情基准）
+  latest_report_period: "2026Q3"          # T1 截至 T0 最新一期已披露财报
+  price_date: "2026-12-09"
+  price: {value: 33.80, unit: "元", source: "S19", level: L3}
+  shares_total: {value: 12.60, unit: "亿股", source: "S2", level: L1}
+  mcap_total: {value: 425.9, unit: "亿元", formula: "price*shares_total"}
+  rating: "中性"                           # 必须与 target 与 price 按 ch5 §3.1 匹配
+  rating_standard: "买入>=+15%; 增持 +5~+15%; 中性 -5~+5%; 减持<=-5%"
+  horizon_months: 12
+  target_price: {low: 24, mid: 27, high: 30, mechanism: "概率加权"}
+  # —— v2.1：估值方法及其选择理由（须与 ch3 §3.3 决策树一致，B22）——
+  valuation_method: "SOTP"                # PE / PS / EV-EBITDA / SOTP / DCF / 情景
+  method_reason: "软件服务毛利率 25.6% 与智能计算硬件 7.8% 差 17.8pp，驱动逻辑不同，合并倍数会把低毛利收入按高毛利定价"
+  method_rejected: "PE（扣非 -0.40 亿，分母失真）；单一 PS（掩盖分部盈利差异）"
+  report_date: "2026-12-10"               # 报告日期，须 >= t0_data_cutoff（B23）
+  registry_version: "v1.3"                # 与 changelog 末条一致
+
+vars:
+  # —— 历史披露值（A 类）——
+  FY24_REV:
+    value: 41.07
+    unit: "亿元"
+    period: "2024A"
+    source: "S3"
+    level: L1
+    alias: ["41.07 亿元", "41.07亿"]
+    chapters: ["ch1", "ch3", "ch5"]
+  FY25_REV:
+    value: 31.71
+    unit: "亿元"
+    period: "2025A"
+    source: "S3"
+    level: L1
+    alias: ["31.71 亿元", "31.71亿"]
+    chapters: ["ch1", "ch3", "ch5"]
+  FY25_NP:
+    value: 0.64
+    unit: "亿元"
+    period: "2025A"
+    source: "S3"
+    level: L1
+    alias: ["0.64 亿元", "6374 万元"]
+  FY25_NP_DED:
+    value: -0.40
+    unit: "亿元"
+    period: "2025A"
+    source: "S3"
+    level: L1
+    alias: ["-0.40 亿元", "4019 万元"]
+    note: "扣非为负，估值不得用 PE（ch3 §3.3）"
+
+  # —— 预测值（E 类，必须挂假设）——
+  REV_26E:
+    value: 37.0
+    unit: "亿元"
+    period: "2026E"
+    source: "本报告测算"
+    level: EST
+    alias: ["37.0 亿元"]
+    chapters: ["ch2", "ch3", "ch5"]
+    assumption_ref: "ch3.2.1"
+  NP_26E:
+    value: 1.10
+    unit: "亿元"
+    period: "2026E"
+    source: "本报告测算"
+    level: EST
+    alias: ["1.10 亿元"]
+    assumption_ref: "ch3.2.1"
+  EPS_26E:
+    value: 0.09
+    unit: "元"
+    period: "2026E"
+    source: "本报告测算"
+    level: EST
+    formula: "NP_26E/shares_total"
+  GM_26E:
+    value: 0.17
+    unit: "%"
+    period: "2026E"
+    alias: ["17.0%"]
+    assumption_ref: "ch3.2.1"
+    threshold: {up: 0.20, down: 0.15}     # ch4/ch5 共用，禁止另写
+  NP_DED_26E:
+    value: 0.20
+    unit: "亿元"
+    period: "2026E"
+    alias: ["0.20 亿元"]
+    assumption_ref: "ch3.2.1"
+    threshold: {positive_quarters: 2}     # 与 ch2 验证信号、ch3 方法切换同源
+
+  # —— 一致预期（数据源值，与 E 分列，不得并列相除）——
+  CONS_NP_26E:
+    value: 1.90
+    unit: "亿元"
+    period: "2026E"
+    source: "S17(Wind一致预期)"
+    level: L3
+    alias: ["1.90 亿元", "1.9 亿"]
+    note: "仅作市场观点；若与其他来源冲突，须在 ch2 §2.3 口径对照表并列"
+
+  # —— 行情与流动性（必须带统计期末）——
+  FLOAT_MCAP:
+    value: 380.0
+    unit: "亿元"
+    period: "2026-12-09"
+    source: "S19"
+    level: L3
+    crosscheck: "shares_total - restricted_shares"
+  TURNOVER_AMT_1M:
+    value: 12.5
+    unit: "亿元"
+    period: "近1月日均(2026-11-10~12-09)"
+    source: "S19"
+    level: L3
+    note: "若日均成交额/总市值 >10%，须回原始数据核验异常"
+  HOLDERS:
+    value: 37.68
+    unit: "万户"
+    period: "2026-09-30"
+    source: "S20"
+    level: L3
+    note: "季报口径，滞后一期；禁止写成'2026年末'"
+
+terms:
+  - {term: "在手订单", def: "已签约未确认收入的合同金额，须注明是否含税", src: "S12"}
+  - {term: "自由流通市值", def: "剔除限售与大股东锁定部分后的市值", src: "ch0 §2.2"}
+
+# ============================================================
+# v2.1 新增三段：segments / sotp / attribution
+# 说明：下列数值为「结构示范」，已按 F10（收入合计）、F12（毛利率加权）、
+#      F13（分部价值加总）自洽；实际使用须以年报分部数据与真实可比样本回填。
+# ============================================================
+segments:                                  # 分部 ≥2 且毛利率差 >5pp 时必填（B20）
+  - key: SEG_SW
+    name: "信息技术服务及软件"
+    revenue: {2025A: 21.31, 2026E: 30.50}
+    gm: {2025A: 0.200, 2026E: 0.185}
+    driver: "验收节奏 × 在手订单转化率"     # 项目制 / 量×价 / 客户×ARPU / 人数×人均，四选一
+    value_2026E: 300.0                      # 分部价值（亿元），供 F13 加总
+    peer_multiple: {metric: "PS", value: 9.8, peers: ["可比甲", "可比乙"], source: "S4"}
+  - key: SEG_HW
+    name: "智能计算硬件"
+    revenue: {2025A: 8.49, 2026E: 5.50}
+    gm: {2025A: 0.078, 2026E: 0.090}
+    driver: "出货台数 × ASP"
+    value_2026E: 38.7
+    peer_multiple: {metric: "PS", value: 7.0, peers: ["可比丙"], source: "S4"}
+  - key: SEG_OTHER
+    name: "其他业务"
+    revenue: {2025A: 1.91, 2026E: 1.00}
+    gm: {2025A: 0.134, 2026E: 0.150}
+    driver: "存量维护合同"
+    value_2026E: 0.0                        # 不单独估值，并入其他项
+sotp:
+  segments_total: 338.7                     # Σ value_2026E，F13 校验
+  non_operating_assets: 1.5                 # 非经营性资产/长期股权投资（亿元）
+  net_debt: 3.2                             # 有息负债 − 货币资金（亿元）
+  minority_interest: 0.8                    # 少数股东权益（亿元）
+  holding_discount: 0.0                     # 控股/多元化折让；非 0 须给理由
+  implied_mcap: 336.2                       # = segments_total + non_op − net_debt − minority
+  implied_tp: 26.7                          # = implied_mcap / shares_total，须与 target_price.mid 偏差 ≤2%
+
+attribution:                                # 归因台账（F11/B19 执行载体）
+  - id: A1
+    claim: "智能计算硬件收入连续两年腰斩，系公司主动压缩低毛利业务所致"
+    state: "转引+推断"                       # 公司披露 | 本报告推断 | 转引
+    evidence: "年报表述为『受市场需求及竞争环境影响』；『主动』一词用于降低非战略业务研发投入；市场解读见 S25"
+    counter: "竞争加剧、集采份额流失、验收节奏放缓（2026H1 硬件同比仍 -33%）"
+    verdict: "判定为『部分主动、部分被动』；结构改善可逆，毛利率假设取保守值"
+    impact: ["ch1.1.3", "ch2.1 逻辑三", "ch3.2.1 分部毛利率", "ch4.2"]
+
+model:                                      # 三表模型留痕（v2.4 / F9 执行载体 / B28）
+  tool: "shortcut"                          # shortcut | manual
+  form: "cli"                               # cli | addin | app | api
+  workbook: "models/002261_三表模型.xlsx"    # python scripts/shortcut_model.py verify 回读对象
+  session: ""                               # CLI 会话 id；迭代修改时续接同一模型
+  prompt_ref: "models/002261_prompt_示例.md" # plan 生成的 prompt，保证可复现
+  built_at: ""
+  verified_at: ""
+  sheets: ["Assumptions", "PL", "BS", "CF", "Checks"]
+  f9: {bs_balance: false, cash_to_bs: false, equity_roll: false}
+  review:
+    formula_driven: false
+    formula_ratio: {PL: 0.0, BS: 0.0, CF: 0.0}
+    interest_on_debt_and_cash: false
+    reviewer: ""                            # 必填：谁对模型负责
+  status: "built"                           # built | verified；只有 verified 可被正文引用
+
+changelog:
+  - {date: "2026-12-10", key: "NP_26E", old: "未定", new: "1.10", reason: "建立点值预测", impact: "ch2/ch3/ch5"}

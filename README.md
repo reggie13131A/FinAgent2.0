@@ -1,0 +1,202 @@
+# 投研工作台 V2
+
+按需求/技术文档实现的首版可运行系统：FastAPI + Pydantic v2 + LangGraph 五节点业务图 + SQLite + Next.js 工作台。
+事实、情景、缺口与审查分开记录；每个数字可回原文或可复算；版本化保存，旧版本永久可读。
+
+## 1. 目录结构
+
+```
+史上最强投研智能体/
+├─ backend/
+│  ├─ app/
+│  │  ├─ main.py / api.py          # uvicorn 入口与全部 HTTP 接口（含 SSE）
+│  │  ├─ config.py                 # 环境变量配置（启动时读取项目根 .env）
+│  │  ├─ domain/                   # schemas、finance（Decimal 计算）、admission（准入）、review（审查规则）
+│  │  ├─ quant.py                  # 量化端口契约（QuantRequest/QuantResult/Provenance），默认 DisabledQuant
+│  │  ├─ store.py                  # SQLite：六张业务表 + 辅助表（materials/idempotency/budgets/usage_log/run_scratch/side_effects）
+│  │  ├─ use_cases.py              # 三入口校验、任务目录、Brief 构建
+│  │  ├─ skills/                   # 方法卡（含 price_transmission 行业调价专用卡）
+│  │  ├─ research.py               # 工具箱（预算/超时/缓存）、DemoResearcher、DeepSeekResearcher、create_researcher
+│  │  ├─ pipeline.py               # 五节点：scope → collect → investigate → evaluate → commit
+│  │  ├─ graph.py                  # StateGraph、条件路由、SQLite 检查点（data/checkpoints.db）、execute_run
+│  │  ├─ render.py                 # 引用/数值映射、块渲染、版本差异、Word 生成与回读校验
+│  │  ├─ skill24.py                # Skill 2.4 核心接入：快照 → registry.yaml / sources.yaml，正式交付真实门禁
+│  │  ├─ skill_charts.py           # 图表生成：调用 skill charts.py，从快照数据生成并嵌入 Word（B26/B27）
+│  │  ├─ skill_model.py            # 三表模型：五表联动工作簿 + 缓存值注入 + skill verify 复核（B28）
+│  │  └─ adapters/                 # 材料上传解析（txt/md/csv/json/pdf）、LLM 客户端
+│  ├─ tests/                       # 37 个测试（领域、研究员工厂、Skill 2.4 门禁/图表/三表模型、验收样本 A/B、T01–T14）
+│  ├─ requirements.txt / requirements.lock
+│  └─ pytest.ini
+├─ skills2.4/skills2.0/            # 用户提供的 Skill 2.4（yanbao-writer v2.4）：SKILL.md、references、scripts
+├─ web/                            # Next.js 15 App Router 工作台
+│  ├─ app/                         # 首页、/new/verify、/new/coverage、/new/refresh、/runs/[runId]、/cases/[caseId]
+│  ├─ components/ui.js             # 状态标签、区块卡、图表、证据抽屉、计算抽屉
+│  └─ lib/api.js                   # API 封装与 SSE 解析
+├─ fixtures/demo_materials.json    # DEMO 虚构材料（甲公司 DEMO01、乙公司 DEMO02）
+├─ .env.example
+└─ README.md
+```
+
+## 2. 环境准备（先建虚拟环境）
+
+要求：Python 3.11+、Node.js 18+（若要使用 ShortcutXL AI 建模路径，需要 Node.js ≥ 22.12 与桌面版 Excel）。
+
+```bash
+# 后端：创建并激活虚拟环境，再安装依赖
+cd backend
+python -m venv .venv
+# Windows PowerShell: .\.venv\Scripts\Activate.ps1
+# Windows Git Bash:   source ./.venv/Scripts/activate
+# macOS/Linux:        source .venv/bin/activate
+./.venv/Scripts/python.exe -m pip install -r requirements.txt   # 不激活时也可直接用 venv 内解释器
+```
+
+已锁定的版本清单见 `backend/requirements.lock`（由当前 `.venv` 导出）。依赖含 `numpy`、`matplotlib`（图表生成）、`openpyxl`（三表模型工作簿）、`PyYAML`（registry/sources 台账）。
+
+```bash
+# 前端
+cd web
+npm install
+
+# 可选：ShortcutXL CLI（AI 建模路径，需 Node.js >= 22.12）
+npm install -g shortcutxl
+shortcut login        # 需用户在本机浏览器完成 Shortcut 账号登录后才能 shortcut_model.py run
+# 探测：cd skills2.4/skills2.0 && <venv python> scripts/shortcut_model.py check
+```
+
+## 3. 配置
+
+复制根目录 `.env.example` 为 `.env`（已在 `.gitignore` 中），按需修改：
+
+| 变量 | 默认 | 说明 |
+| --- | --- | --- |
+| `LLM_PROVIDER` | `none` | `deepseek` 且存在密钥时真实公司使用模型；DEMO 演示公司始终走离线演示研究员 |
+| `DEEPSEEK_API_KEY` | 空 | 只在服务端读取，不会返回给前端 |
+| `DEEPSEEK_MODEL` | `deepseek-flash` | 模型名（实测可用：`deepseek-flash`、`deepseek-v4-pro`） |
+| `MODEL_CONFIG_ID` | `deepseek-flash` | 写入真实公司快照，便于追溯模型配置（DEMO 快照固定为 `offline-demo`） |
+| `DATA_DIR` | 项目根 `data/` | SQLite、检查点、上传材料与导出物所在目录 |
+| `BUDGET_*` | standard 12/16、deep 24/32 | 模型调用与检索调用上限 |
+| `MAX_CONCURRENCY` | `3` | 预留配置；首版后台线程池固定 2 个工作线程 |
+
+前端如需修改后端地址，在 `web/.env.local` 写 `NEXT_PUBLIC_API_BASE=http://127.0.0.1:8000`。
+
+## 4. 启动
+
+```bash
+# 终端 1：后端（在 backend 目录；虚拟环境已建好）
+./.venv/Scripts/python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+
+# 终端 2：前端（在 web 目录）
+npm run dev        # 开发模式 http://localhost:3000
+# 或生产构建：npm run build && npm run start
+```
+
+打开 <http://localhost:3000>。DEMO 演示公司（甲公司 / 乙公司）始终使用确定性离线演示研究员，不调用模型、结果可复现；真实公司在 `.env` 配置 `LLM_PROVIDER=deepseek` 与 `DEEPSEEK_API_KEY` 后使用 DeepSeek 模型（本工作区已配置 `deepseek-flash`，`.env` 不入库）；未配置密钥时真实公司会明确显示服务限制，不会伪装产出。
+
+### 样本快速体验
+
+- **样本 B（甲公司）**：验证一个观点 → 点击“填入样本 B（甲公司）”→ 开始研究。V1（+5%）得 250 万元、达标 230 万；在“更新上次判断”里把价格变化改为 2%，得到 V2：220 万元、距目标差 10 万元；再排除基期来源，得到 V3：220 万元被撤销。
+- **样本 A（乙公司）**：验证一个观点 → 点击“填入样本 A（乙公司）”→ 开始研究。行业调价函不能推出乙公司利润增长；未给假设时收入与利润结论均为缺口。
+
+## 5. 测试
+
+```bash
+cd backend
+./.venv/Scripts/python.exe -m pytest tests/ -q
+```
+
+当前结果：`37 passed`。测试全部走真实 Store、真实五节点图与 FastAPI 应用（临时目录数据库），不依赖外部网络。
+
+| 测试文件 | 覆盖内容 |
+| --- | --- |
+| `tests/test_domain.py` | 金融纯函数（样本 B 达标/不达标/临界值、样本 A 敏感度）、Decimal 与展示舍入、准入规则 T02–T05、量化契约、审查规则 |
+| `tests/test_research.py` | 研究员工厂：结构化输出修复一次、连续失败存诊断并转缺口、预算耗尽有限退出、无密钥服务限制、DEMO 始终离线研究员、模型草稿归一化（额外键、自造缺口类别、假设数组/说明文字、带单位数值丢弃） |
+| `tests/test_skill24.py` | Skill 2.4 台账适配（证据 → sources.yaml、变量/计算/假设 → registry.yaml）、真实运行 validate_report.py（B01 等真实阻断、B26/B27/B28 已清零）、正式导出 409 写回 `audit_status` 与 `audit_details` |
+| `tests/test_charts_model.py` | 图表生成并嵌入 docx（6 图、图题 1..6 连续、资料来源行）；三表模型五表联动、公式与缓存值、勾稽复核 verified；样本 A 缺利润表输入时不伪造模型（B28 如实阻断） |
+| `tests/test_acceptance.py` | 样本 B V1/V2/V3、样本 A、T01、T06–T14、材料上传/证据抽屉/只读追问/列表接口 |
+
+### 验收项对照
+
+| 编号 | 验证点 | 位置 |
+| --- | --- | --- |
+| 样本 B | +5% → 250 万达标 230 万；+2% → 220 万差 10 万；临界售价 10.3 元/件、临界涨幅 3%；V1/V2/V3；排除基期来源后撤销 220 万且导出不含 220 | `test_sample_b_v1_v2_v3`、`test_sample_b_calculations` |
+| 样本 A | 行业调价函不得推出本公司利润增长；有假设时电子布收入 11、公司收入 101、+1%，利润未知 | `test_sample_a_industry_notice_cannot_jump_to_profit`、`test_sample_a_revenue_sensitivity` |
+| T01 | 入图前校验 422、零模型调用 | `test_t01_validation_rejects_before_graph` |
+| T02–T05 | 时点版本、来源独立性/转载/线索、口径匹配、论断与原文一致 | `test_t02_*` … `test_t05_*` |
+| T06 | 只收集、单章（风险）、单章缺前置 | `test_t06_collect_only_single_chapter_and_missing_chapter` |
+| T07 | 最多一次补证、工具超时、错误与缺口分离 | `test_t07_bounded_repair_and_tool_timeout` |
+| T08 | 幂等键、过期父版本 409、事件续看、重启恢复 | `test_t08_idempotency_conflict_events_and_recovery` |
+| T09 | 量化端口 disabled / 超时 / 样本不足 / 真实零值 / 修订号不匹配 | `test_t09_quant_port_states`、`test_quant_*` |
+| T10 | 更正公告使旧结论失效 | `test_t10_correction_material_invalidates_old_conclusion` |
+| T11 | 单段改写、导出旧版本、正式交付 409 门禁 | `test_t11_rewrite_export_old_version_and_formal_gate` |
+| T12 | 无密钥服务限制、DEMO/真实命名空间隔离、材料内提示注入不生效 | `test_t12_service_limit_namespace_and_prompt_injection` |
+| T13 | 正文/卡片/图表/Word 共用同一变量与计算版本、同一舍入 | `test_t13_same_number_across_card_chart_docx` |
+| T14 | deep 只改覆盖与篇幅，不放宽引用、不改变历史数值 | `test_t14_depth_changes_coverage_not_numbers` |
+
+## 6. 架构要点
+
+- **业务图**：`scope → collect → investigate → evaluate → commit`。`collect_only` 在 collect 后直接进入 commit；`evaluate` 仅在存在缺口、未尝试过补证且 `repair_count == 0` 时回 collect 一次（有界补证）。LangGraph 检查点使用独立 `data/checkpoints.db`，`thread_id = run_id`。
+- **运行方式**：`POST /api/runs` 入图前完成全部校验，返回 `202`；后台线程池执行图，进度写入 `events` 表，`GET /api/runs/{id}/events` 以 SSE 推送，支持 `Last-Event-ID` 续看，终态发送 `done`。服务重启时未完成运行会被标记失败，不产生半成品版本。
+- **准入**：身份与命名空间（DEMO 材料不能用于真实公司）、当时可知与修订版本选择、线索类不直接作证、可定位（页码/段落/表/单元格/时间戳）、独立性（同 origin 转载只计一源）、口径（单位换算、累计/单季、实绩/预测分列、数值冲突拒绝）。
+- **计算**：`domain/finance.py` 全部用 `Decimal`，阈值判断用未舍入值，展示层才舍入；每个计算记录输入、版本与缺失原因。用户假设只进入情景计算，不改写事实变量。
+- **渲染**：模板占位符白名单（`{v:key}`、`{pctv:key}`、`{wanv:key}`、`{c:calc_id}`、`{pctc:calc_id}`、`{wanc:calc_id}`、`{wana:key}`、`{pcta:key}`、`{e:evidence_id}`），未解析占位符或未准入证据阻断成稿与导出；同一映射同时驱动卡片、报告、图表与 Word。
+- **版本与快照**：快照保存完整块、证据、计算、审查、缺口、变更说明与规则/Skill 版本；`refresh` 只重做受影响部分并复用父版本其余内容，父版本非当前版本返回 409。差异由 `render.diff_snapshots` 计算（用户调整、新增/移除证据、计算差异、文本差异）。
+- **导出与 Skill 2.4 门禁**：工作底稿 `.docx` 由快照生成并回读校验（标题、版本、正文、数字、引用角标、图表、页脚标识），校验不通过拒绝导出。正式交付不再硬编码阻断：`app/skill24.py` 把快照映射为 `registry.yaml`（管数：证据变量、用户假设、计算，保留公式/情景/来源）与 `sources.yaml`（管证：每条准入证据的类型、等级、日期、定位、原文、引用段落），随后调用用户提供的 Skill 2.4 `scripts/validate_report.py` 对生成的 docx 执行 B1–B28 校验。校验器输出是唯一门禁来源：BLOCKER 按规则编号归并写入 409 的 `reasons`，完整结果写回快照 `audit_status` 与 `audit_details`，台账、门禁报告、图表、三表模型与待检 docx 落盘 `data/exports/<case>/<version>-gate/`；仅当 BLOCKER 清零时才返回正式交付文件。
+- **图表生成（B26/B27）**：`app/skill_charts.py` 调用 Skill 2.4 `scripts/charts.py`，只从快照的已准入变量、用户假设与复算结果出图，不引入新数字。有销量/售价/单位变动成本/固定成本时生成 6 张图：成本与利润结构环形图（公司质地）、利润驱动瀑布图（投资逻辑）、基期与情景利润对比柱状图、售价×单位变动成本敏感性热力图、利润随售价变动迷你图（财务）、不同售价情景与目标对比柱状图（结论）；仅有公司收入与分部收入时生成 5 张图（收入结构环形、增速拉动柱状、收入敏感性热力、收入趋势迷你、收入对比柱状）。图按章节归位，图题含图型关键词并配「资料来源」行；缺基础变量时跳过对应图，不伪造。
+- **三表模型（B28）**：`app/skill_model.py` 从销量、售价、单位变动成本、固定成本与 `price_change` 假设构建 Assumptions / PL / BS / CF / Checks 五表联动工作簿（预测单元格全部为公式，Python 复算值写入 xlsx 缓存值，Excel 打开会全量重算），再调用 `scripts/shortcut_model.py verify` 复核三条勾稽、公式占比与双向计息；通过后把 `model` 块写入 `registry.yaml`（`tool=manual`，B28 记 WARN 要求人工复核）。期初资产/负债/权益与税率、分红率、利率为显式假设并在 Checks 页留痕；缺利润表基础变量时不生成模型，B28 如实阻断。
+- **只读追问**：只在当前版本已准入证据上检索并附来源，不修改版本。
+- **量化端口**：`QuantPort` 协议 + `DisabledQuant` 默认实现；结果契约校验 `request_id / hypothesis_id / input_revision`，非 `ok` 必须带原因且结果为空，`ok` 必须带 provenance、非空结果与显式 estimate。
+
+### 主要 API
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/api/health` | 服务与模型配置状态、DEMO 公司与材料、Skill 2.4 门禁可用性 |
+| GET | `/api/skills` | 方法卡元数据 |
+| POST/GET | `/api/materials` | 上传并解析材料 / 列表 |
+| POST | `/api/runs` | 创建 verify/coverage/refresh 运行（202，支持 `Idempotency-Key`） |
+| GET | `/api/runs`、`/api/runs/{id}` | 运行列表与详情（状态、阶段、用量、错误） |
+| GET | `/api/runs/{id}/events` | SSE 事件流（`Last-Event-ID` 续看） |
+| GET | `/api/cases`、`/api/cases/{id}` | 档案列表与详情（版本列表、当前版本） |
+| GET | `/api/cases/{id}/versions/{vid}` | 版本渲染视图（块、卡片、章节、引用、数字、审查、缺口、量化等） |
+| GET | `/api/cases/{id}/versions/{vid}/diff?against=` | 两版本差异 |
+| GET | `/api/evidence/{eid}?case_id=` | 证据原文与定位 |
+| POST | `/api/cases/{id}/versions/{vid}/export` | 导出（`delivery=worksheet` 返回 docx；`formal` 真实运行 Skill 2.4 门禁，未通过返回 409、`reasons`、`gate` 与 `warnings`） |
+| POST | `/api/cases/{id}/versions/{vid}/questions` | 只读追问 |
+
+## 7. 已知缺口与限制
+
+1. **DeepSeek 真实调用已用 `deepseek-flash` 联调，但覆盖面有限**：实测真实公司 verify（上传 CSV 材料）端到端通过，5 次模型调用产出与样本 B 一致的 250 万元 / 230 万元 / 20 万元 / 临界售价 10.3 元/件 / 临界涨幅 3% 及图表、风险、缺口与引用；真实模型输出偏冗长（单次 verify 约 30–46 条论断、20 余条缺口），复杂任务可能耗尽检索预算，且 coverage / refresh / 追问的真实模型路径尚未逐一实测。真实模型草稿经过程序归一化（额外键、枚举别名、假设值格式）与论断程序核验，未通过核验的论断会标记并触发 R-QUOTE-001，不会进入正文。无密钥环境仍可用假代理跑契约测试。
+2. **真实市场数据源未接入**：首版真实公司依赖用户上传材料；没有行情/公告抓取适配器，也不提供历史量化数据，因此 `quant_requested=true` 在默认 `DisabledQuant` 下返回 `disabled` 及原因。真实公司联调所用材料是上传的 CSV 测试数据，不代表该公司真实财务数据。
+3. **正式交付：图表与三表模型已解决，仍被正式报告要件阻断**：正式导出真实运行 `validate_report.py`（B1–B28）。当前 CASE-005 V1 实测 **BLOCKER 12 项 / WARN 8 项**：B26/B27（图表数量、图型与章节分布）、B14（表题）、B28（三表模型留痕）已清零，B28 转为 WARN（`tool=manual`，须交付说明写明原因并双人复核；`prompt_ref` 未填）。剩余 BLOCKER 均为“工作底稿不是正式报告”造成：B01/B25（正文用 `[E#]` 而非 `[S#]` 溯源角标）、B11（缺核心观点/风险提示/目录等 6 项）、B12/B13（缺盈利预测点值表与可比公司估值对比表）、B16（缺口文本含“（待”占位）、B17（3 个正文段超过 250 字）。下一步需按 ch0–ch5 生成正式报告 docx、把引用改为 `[S#]` 溯源（书签/超链接）并补估值表。样本 A 缺销量/售价/成本等利润表输入，不生成三表模型，B28 对其如实阻断。
+4. **ShortcutXL 已安装但服务暂不可登录**：已通过 winget 升级 Node.js 到 26.15.1（ShortcutXL 要求 ≥22.12）并全局安装 `shortcutxl@0.5.4`，`shortcut_model.py check` 四项（node / shortcut / openpyxl / Excel）均通过。但 Shortcut 官方 2026-12-14 安全事件公告说明服务自 12-04 下线后正在分阶段恢复（先企业客户，尚未给出所有套餐的恢复时间）；实测 `shortcut login` 返回 `Failed to initiate device code: 403`、`api.shortcut.ai` 返回 403，当前无法登录或使用云端 `run`。工作台不代持账号凭据，自动流水线使用 `tool=manual` 的可复核建模路径；待 Shortcut 恢复且用户在本机执行 `shortcut login` 后，可用 `shortcut_model.py plan/run/verify` 走 AI 建模并替换 registry.model。
+5. **三表模型期初项目为建模假设**：证据未披露期初货币资金、有息负债、股本、未分配利润、固定资产，工作簿将其作为显式假设（150/100/50/150/150 万元）并在 Checks 页列明；所得税率、分红率、营运资金变动、资本开支按 0 假设，利息按期初余额计息以避免循环引用。模型仅用于满足三表联动与公式纪律，不构成投资结论，须人工复核。
+6. **PDF 仅文本层解析**：扫描件/图片型 PDF 无 OCR，上传会因无法提取文本被拒绝或证据不可定位。
+7. **材料披露时间取上传时间**：保守满足“当时可知”，无法补录历史披露时点；上传早于研究截止时刻的材料才能被准入（DEMO 材料在 fixture 中带固定披露时间）。
+8. **DEMO 模式始终为确定性离线演示研究员**：不调用模型（即使配置了密钥），用于验证业务规则、计算与版本流转；快照固定标注 `offline-demo`，不能代表真实模型的研究质量。
+9. **并发与恢复**：后台执行为进程内线程池（默认 2 个工作线程），多实例部署需外置任务队列；服务重启后未完成运行标记为失败并保留事件，需用户重新发起（幂等键可避免重复提交）。
+10. **只读追问为轻量检索式回答**：按已准入证据做中文切分匹配并附引用，不调用模型做长文推理。
+
+## 8. 真实模型联调记录（deepseek-flash）
+
+- 配置：项目根 `.env`（已在 `.gitignore`）设置 `LLM_PROVIDER=deepseek`、`DEEPSEEK_MODEL=deepseek-flash`、`MODEL_CONFIG_ID=deepseek-flash`；密钥只从服务端读取，`/api/health` 不返回密钥。
+- 场景：真实公司（CN:600519）上传 4 行 CSV 材料（销量 100 万件、基期平均售价 10 元/件、单位变动成本 6 元/件、固定成本 200 万元），verify 提问“成交价较基期上涨 5% 能否达到 230 万元”。
+- 结果：运行成功，`model_config_id=deepseek-flash`，5 次模型调用 / 16 次检索调用；结构化输出 5 个任务全部一次通过；生成 250 万元、230 万元、20 万元、临界售价 10.3 元/件、临界涨幅 3% 的计算与图表；答案、风险、缺口、审查与引用完整，工作底稿检查通过。
+- 联调中发现并修复的问题：
+  1. 研究员工厂对真实模型返回类而非实例，`node_investigate` 未实例化导致 `missing 1 required positional argument: 'toolbox'` → 在调用前按本次运行的工具箱与预算实例化。
+  2. 模型草稿与严格 schema 的格式偏差（自造 `gaps.kind`、`assumed_values` 写成数组或带说明文字、额外字段、带单位数值）导致全部任务 `structured_output_failed` → 系统提示明确字段、枚举与规范变量键；解析层增加草稿归一化（不补造必填字段，缺失仍触发一次修复）；带单位的数值直接丢弃，不猜测换算。
+  3. 模型在论断文本中夹带证据 ID，导致原文数字核验误判 → 系统提示要求论断只写自然语言；数字核验前剔除记录 ID 元数据。
+- 同时确认：配置密钥后 DEMO 演示公司仍走离线演示研究员（0 次模型调用、`offline-demo`、样本 B 输出 250 万元不变）。
+
+## 9. Skill 2.4 接入记录（门禁 + 台账 + 图表 + 三表模型）
+
+- 来源：用户提供的 `skills2.4/skills2.0/`（yanbao-writer v2.4，`SKILL.md`、`references/ch0–ch5`、`scripts/validate_report.py` 等）；工作台只调用其校验器与模板契约，不修改 skill 源文件。
+- 依赖安装（2026-12-21）：后端 venv 新增 `numpy==2.4.6`、`matplotlib==3.11.2`、`openpyxl==3.1.5`、`PyYAML==6.0.5`（已写入 `requirements.txt` 与 `requirements.lock`）；系统经 winget 将 Node.js 升级到 `v26.15.1` 并全局安装 `shortcutxl@0.5.4`；`shortcut_model.py check` 显示 node / shortcut / openpyxl / Excel 四项通过。
+- 台账适配（`backend/app/skill24.py`）：
+  - `sources.yaml`：按角标顺序把已准入证据映射为 `S1..Sn`（与正文 `[E1]..[En]` 一一对应），字段含类型（一手公告/用户上传材料/演示材料（虚构）等）、标题、日期、等级、定位（页码/表/单元格/字段/记录）、原文、引用段落；上传材料与虚构演示材料不冒充一手公告（L4）。
+  - `registry.yaml`：`meta`（ticker、名称、报告类型、数据截止日、版本）+ `vars`（证据变量按原始单位与来源 `S#`、用户假设单列为 `ASSUMPTION`、计算结果标 `EST` 并保留公式与情景标记）+ `model`（基础变量齐备时由 `skill_model.py` 构建并经 `shortcut_model.py verify` 复核后写入；缺输入时不伪造，由 B28 如实阻断）。
+- 图表生成（`backend/app/skill_charts.py`）：调用 `charts.py` 的 `donut / bar / waterfall / sparkline` 与同风格本地热力图渲染，从快照数据生成 6 张图（仅收入/分部收入时为 5 张），嵌入工作底稿附录并按「一、公司质地 / 二、投资逻辑与驱动链 / 三、财务与情景测算 / 五、核心结论」章节归位；图题含图型关键词、图后紧跟「资料来源」行；`to_docx` 回读校验图片数、图号连续性与资料来源行。
+- 三表模型（`backend/app/skill_model.py`）：五表联动工作簿（Assumptions / PL / BS / CF / Checks），预测单元格全部为公式，Python 复算值注入 xlsx 缓存值；`shortcut_model.py verify` 复核结果 `status=verified`、`f9={bs_balance: true, cash_to_bs: true, equity_roll: true}`、公式占比 PL 1.0 / BS 1.0 / CF 0.67、双向计息通过；样本 B 情景下简化经营利润 250 万元与报告计算一致，三条勾稽差额均为 0。
+- 门禁执行：正式导出先生成待检 docx，再以子进程运行 `validate_report.py <docx> --registry … --sources … --json gate_report.json --min-figs 5|6`；BLOCKER 按规则编号归并为 `reasons`，完整结果写回快照 `audit_status` / `audit_details`；台账、门禁报告、图表、三表模型与待检 docx 落盘 `data/exports/<case>/<version>-gate/`。
+- 真实公司 CASE-005 V1 实测（接入图表与模型后）：BLOCKER 12 项 / WARN 8 项，`audit_status=blocked`；B26/B27（图表数量、图型、章节分布）、B14（表题）、B28（三表模型留痕）已清零，B28 转为 WARN（`tool=manual` 须人工复核、`prompt_ref` 未填）。剩余阻断为 B01/B25（工作底稿用 `[E#]` 而非 `[S#]` 溯源）、B11（缺核心观点/风险提示/目录等 6 项）、B12/B13（缺盈利预测点值表与可比公司估值表）、B16（缺口文本含占位词）、B17（3 个正文段超 250 字）。
+- 尚未接入：ch0–ch5 正式报告文档生成与 `[S#]` 溯源渲染（书签/超链接）、盈利预测点值表与可比公司估值表；ShortcutXL CLI 的 `run` 路径需要用户执行 `shortcut login` 登录账号后使用（当前自动流水线为 `tool=manual`）。

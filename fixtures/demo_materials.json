@@ -1,0 +1,247 @@
+{
+  "schema_version": "1.0",
+  "notice": "本文件全部为虚构的离线演示材料，仅用于 market=DEMO 命名空间，不代表任何真实公司、行业或披露。",
+  "companies": {
+    "DEMO01": {"market": "DEMO", "ticker": "DEMO01", "name": "甲公司"},
+    "DEMO02": {"market": "DEMO", "ticker": "DEMO02", "name": "乙公司"}
+  },
+  "materials": {
+    "MAT-BASE": {
+      "material_id": "MAT-BASE",
+      "company": "DEMO01",
+      "title": "甲公司上年度经营数据（模拟披露）",
+      "doc_type": "annual_report",
+      "publisher": "甲公司（虚构）",
+      "origin_id": "ORIG-DEMO01-AR-FY2025",
+      "disclosed_at": "2026-03-01T08:00:00+08:00",
+      "revised_at": null,
+      "doc_version": "v1",
+      "file_fingerprint": "demo-fp-mat-base",
+      "url": "fixture://demo/MAT-BASE",
+      "simulated": true,
+      "evidence": [
+        {
+          "evidence_id": "EVD-BASE-BIZ",
+          "quote": "公司主营电子布的研发、生产与销售，产品主要应用于覆铜板等下游领域。",
+          "locator": {"locator_type": "pdf_page", "page": 4, "table": "业务概要", "cell": "B2"},
+          "available_at": "2026-03-01T08:00:00+08:00",
+          "period": "FY2025",
+          "metric": "business_description",
+          "unit": null,
+          "company": "DEMO01"
+        },
+        {
+          "evidence_id": "EVD-BASE-CAP",
+          "quote": "公司现有电子布产能 120 万平方米/年。",
+          "locator": {"locator_type": "pdf_page", "page": 9, "table": "产能情况", "cell": "A2"},
+          "available_at": "2026-03-01T08:00:00+08:00",
+          "period": "FY2025",
+          "metric": "capacity",
+          "unit": "万平方米/年",
+          "company": "DEMO01"
+        },
+        {
+          "evidence_id": "EVD-BASE-CALIBER",
+          "quote": "本表为全年累计口径，金额单位为人民币元，销量单位为件。",
+          "locator": {"locator_type": "pdf_page", "page": 12, "table": "主要经营数据", "cell": "A1"},
+          "available_at": "2026-03-01T08:00:00+08:00",
+          "period": "FY2025",
+          "metric": "caliber",
+          "unit": null,
+          "company": "DEMO01"
+        },
+        {
+          "evidence_id": "EVD-BASE-VOL",
+          "quote": "报告期内，公司核心产品销量 100 万件。",
+          "locator": {"locator_type": "pdf_page", "page": 12, "table": "主要经营数据", "cell": "A3"},
+          "available_at": "2026-03-01T08:00:00+08:00",
+          "period": "FY2025",
+          "metric": "volume",
+          "unit": "件",
+          "company": "DEMO01"
+        },
+        {
+          "evidence_id": "EVD-BASE-PRICE",
+          "quote": "核心产品平均售价 10 元/件。",
+          "locator": {"locator_type": "pdf_page", "page": 12, "table": "主要经营数据", "cell": "B3"},
+          "available_at": "2026-03-01T08:00:00+08:00",
+          "period": "FY2025",
+          "metric": "price",
+          "unit": "元/件",
+          "company": "DEMO01"
+        },
+        {
+          "evidence_id": "EVD-BASE-UVC",
+          "quote": "核心产品单位变动成本 7 元/件。",
+          "locator": {"locator_type": "pdf_page", "page": 13, "table": "成本构成", "cell": "A2"},
+          "available_at": "2026-03-01T08:00:00+08:00",
+          "period": "FY2025",
+          "metric": "unit_variable_cost",
+          "unit": "元/件",
+          "company": "DEMO01"
+        },
+        {
+          "evidence_id": "EVD-BASE-FIXED",
+          "quote": "报告期内固定成本合计 100 万元。",
+          "locator": {"locator_type": "pdf_page", "page": 13, "table": "成本构成", "cell": "A5"},
+          "available_at": "2026-03-01T08:00:00+08:00",
+          "period": "FY2025",
+          "metric": "fixed_cost",
+          "unit": "元",
+          "company": "DEMO01"
+        }
+      ],
+      "variables": [
+        {"variable_key": "volume_units", "value": "1000000", "unit": "件", "currency": "CNY", "segment": "核心产品", "period": "FY2025", "consolidation": "合并", "period_type": "annual", "value_type": "actual", "source_evidence_id": "EVD-BASE-VOL", "label": "销量"},
+        {"variable_key": "base_price_cny_per_unit", "value": "10", "unit": "元/件", "currency": "CNY", "segment": "核心产品", "period": "FY2025", "consolidation": "合并", "period_type": "annual", "value_type": "actual", "source_evidence_id": "EVD-BASE-PRICE", "label": "基期平均售价"},
+        {"variable_key": "unit_variable_cost_cny", "value": "7", "unit": "元/件", "currency": "CNY", "segment": "核心产品", "period": "FY2025", "consolidation": "合并", "period_type": "annual", "value_type": "actual", "source_evidence_id": "EVD-BASE-UVC", "label": "单位变动成本"},
+        {"variable_key": "fixed_cost_cny", "value": "1000000", "unit": "元", "currency": "CNY", "segment": "核心产品", "period": "FY2025", "consolidation": "合并", "period_type": "annual", "value_type": "actual", "source_evidence_id": "EVD-BASE-FIXED", "label": "固定成本"}
+      ]
+    },
+    "MAT-BASE-CORRECTION": {
+      "material_id": "MAT-BASE-CORRECTION",
+      "company": "DEMO01",
+      "title": "甲公司上年度经营数据更正公告（虚构）",
+      "doc_type": "announcement",
+      "publisher": "甲公司（虚构）",
+      "origin_id": "ORIG-DEMO01-CORR-2026-12",
+      "disclosed_at": "2026-12-15T18:00:00+08:00",
+      "revised_at": null,
+      "doc_version": "v1",
+      "file_fingerprint": "demo-fp-mat-base-correction",
+      "url": "fixture://demo/MAT-BASE-CORRECTION",
+      "simulated": true,
+      "opt_in": true,
+      "evidence": [
+        {
+          "evidence_id": "EVD-CORR-UVC",
+          "quote": "更正公告：上年度核心产品单位变动成本应为 8 元/件。",
+          "locator": {"locator_type": "pdf_page", "page": 1, "table": "更正事项", "cell": "第1项"},
+          "available_at": "2026-12-15T18:00:00+08:00",
+          "period": "FY2025",
+          "metric": "unit_variable_cost",
+          "unit": "元/件",
+          "company": "DEMO01"
+        }
+      ],
+      "variables": [
+        {"variable_key": "unit_variable_cost_cny", "value": "8", "unit": "元/件", "currency": "CNY", "segment": "核心产品", "period": "FY2025", "consolidation": "合并", "period_type": "annual", "value_type": "actual", "source_evidence_id": "EVD-CORR-UVC", "label": "单位变动成本（更正后）"}
+      ]
+    },
+    "MAT-A-CLUE": {
+      "material_id": "MAT-A-CLUE",
+      "company": "DEMO01",
+      "title": "甲公司投资者关系活动记录摘录（虚构）",
+      "doc_type": "transcript",
+      "publisher": "甲公司（虚构）",
+      "origin_id": "ORIG-DEMO01-IR-2026Q3",
+      "disclosed_at": "2026-11-20T16:00:00+08:00",
+      "revised_at": null,
+      "doc_version": "v1",
+      "file_fingerprint": "demo-fp-mat-a-clue",
+      "url": "fixture://demo/MAT-A-CLUE",
+      "simulated": true,
+      "discoverable": true,
+      "evidence": [
+        {
+          "evidence_id": "EVD-CLUE-PRICE",
+          "quote": "公司表示电子布价格随行就市，具体涨幅以定期报告披露为准。",
+          "locator": {"locator_type": "pdf_page", "page": 2, "table": "问答记录", "cell": "Q3"},
+          "available_at": "2026-11-20T16:00:00+08:00",
+          "period": "2026Q3",
+          "metric": "price_comment",
+          "unit": null,
+          "company": "DEMO01"
+        }
+      ],
+      "variables": []
+    },
+    "MAT-A-NOTICE": {
+      "material_id": "MAT-A-NOTICE",
+      "company": "DEMO02",
+      "title": "电子布行业调价函（虚构）",
+      "doc_type": "industry_notice",
+      "publisher": "电子布行业协会（虚构）",
+      "origin_id": "ORIG-IND-CLOTH-2026-12",
+      "disclosed_at": "2026-12-10T09:00:00+08:00",
+      "revised_at": null,
+      "doc_version": "v1",
+      "file_fingerprint": "demo-fp-mat-a-notice",
+      "url": "fixture://demo/MAT-A-NOTICE",
+      "simulated": true,
+      "evidence": [
+        {
+          "evidence_id": "EVD-A-NOTICE",
+          "quote": "自 2026 年 12 月 1 日起，电子布行业指导报价上调 10%。",
+          "locator": {"locator_type": "pdf_page", "page": 1, "table": "调价函正文", "cell": "第2段"},
+          "available_at": "2026-12-10T09:00:00+08:00",
+          "period": "2026-12",
+          "metric": "industry_price_change",
+          "unit": "比例",
+          "company": "DEMO02"
+        },
+        {
+          "evidence_id": "EVD-A-NOTICE-SCOPE",
+          "quote": "本次调价为行业指导报价，不构成对单个企业实际成交价的承诺；各企业成交价受长协锁价、折扣与结算周期影响。",
+          "locator": {"locator_type": "pdf_page", "page": 1, "table": "调价函正文", "cell": "第4段"},
+          "available_at": "2026-12-10T09:00:00+08:00",
+          "period": "2026-12",
+          "metric": "price_scope",
+          "unit": null,
+          "company": "DEMO02"
+        }
+      ],
+      "variables": []
+    },
+    "MAT-A-REPORT": {
+      "material_id": "MAT-A-REPORT",
+      "company": "DEMO02",
+      "title": "乙公司上年度报告摘录（虚构）",
+      "doc_type": "annual_report",
+      "publisher": "乙公司（虚构）",
+      "origin_id": "ORIG-DEMO02-AR-FY2025",
+      "disclosed_at": "2026-03-15T08:00:00+08:00",
+      "revised_at": null,
+      "doc_version": "v1",
+      "file_fingerprint": "demo-fp-mat-a-report",
+      "url": "fixture://demo/MAT-A-REPORT",
+      "simulated": true,
+      "evidence": [
+        {
+          "evidence_id": "EVD-A-REV-TOTAL",
+          "quote": "上年度公司全年营业收入 100 元。",
+          "locator": {"locator_type": "pdf_page", "page": 8, "table": "经营成果", "cell": "A2"},
+          "available_at": "2026-03-15T08:00:00+08:00",
+          "period": "FY2025",
+          "metric": "total_revenue",
+          "unit": "元",
+          "company": "DEMO02"
+        },
+        {
+          "evidence_id": "EVD-A-CLOTH-REV",
+          "quote": "电子布业务收入 10 元，占全年营业收入的 10%。",
+          "locator": {"locator_type": "pdf_page", "page": 8, "table": "分部收入", "cell": "B4"},
+          "available_at": "2026-03-15T08:00:00+08:00",
+          "period": "FY2025",
+          "metric": "segment_revenue",
+          "unit": "元",
+          "company": "DEMO02"
+        },
+        {
+          "evidence_id": "EVD-A-CALIBER",
+          "quote": "公司未披露电子布产品的单位变动成本、固定成本与销量数据。",
+          "locator": {"locator_type": "pdf_page", "page": 9, "table": "分部补充说明", "cell": "A1"},
+          "available_at": "2026-03-15T08:00:00+08:00",
+          "period": "FY2025",
+          "metric": "disclosure_gap",
+          "unit": null,
+          "company": "DEMO02"
+        }
+      ],
+      "variables": [
+        {"variable_key": "total_revenue_cny", "value": "100", "unit": "元", "currency": "CNY", "segment": "全部业务", "period": "FY2025", "consolidation": "合并", "period_type": "annual", "value_type": "actual", "source_evidence_id": "EVD-A-REV-TOTAL", "label": "全年营业收入"},
+        {"variable_key": "cloth_revenue_cny", "value": "10", "unit": "元", "currency": "CNY", "segment": "电子布", "period": "FY2025", "consolidation": "合并", "period_type": "annual", "value_type": "actual", "source_evidence_id": "EVD-A-CLOTH-REV", "label": "电子布业务收入"}
+      ]
+    }
+  }
+}
