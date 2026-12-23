@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { api, uploadMaterial } from "../../../lib/api";
-import { WizardSteps } from "../../../components/ui";
+import Progress from "../../../components/progress";
 
 const CHAPTERS = [
   {
@@ -33,16 +33,11 @@ const CHAPTERS = [
   },
 ];
 
-const STEPS = [
-  { id: "output", title: "选定产出", sub: "章节 + 档位" },
-  { id: "subject", title: "输入标的", sub: "公司 / 代码" },
-  { id: "materials", title: "准备材料", sub: "演示材料 / 上传" },
-  { id: "confirm", title: "确认生成", sub: "检查设置" },
-  { id: "run", title: "产出研报", sub: "可溯源初稿" },
-];
-
 export default function CoveragePage() {
   const router = useRouter();
+  const [guide,setGuide] = useState("2.0");
+  const [kind,setKind] = useState("");
+  const [uploading,setUploading] = useState(false);
   const [health, setHealth] = useState(null);
   const [step, setStep] = useState(1);
   const [subjectMode, setSubjectMode] = useState("DEMO");
@@ -50,7 +45,7 @@ export default function CoveragePage() {
   const [name, setName] = useState("甲公司");
   const [asOf, setAsOf] = useState("2026-12-18T15:00");
   const [question, setQuestion] = useState("");
-  const [chapters, setChapters] = useState(CHAPTERS.map((c) => c.id));
+  const [chapters, setChapters] = useState(CHAPTERS.slice(0,3).map((c) => c.id));
   const [collectOnly, setCollectOnly] = useState(false);
   const [selectedMaterials, setSelectedMaterials] = useState([]);
   const [uploads, setUploads] = useState([]);
@@ -60,10 +55,17 @@ export default function CoveragePage() {
   const [uploadMsg, setUploadMsg] = useState(null);
 
   useEffect(() => {
-    api("/api/health").then(setHealth).catch(() => {});
+    api("/api/health").then(setHealth).catch(() => setError("材料服务暂时不可用，请检查后端连接。"));
   }, []);
 
-  const demoMaterials = health?.demo_materials || [];
+  useEffect(() => {
+    setSelectedMaterials([]);
+    setUploads([]);
+    setUploadMsg(null);
+    setKind("");
+  }, [ticker, subjectMode]);
+
+  const demoMaterials = (health?.demo_materials || []).filter(m => m.company === ticker);
   const demoCompanies = health?.demo_companies || {};
 
   function pickCompany(t) {
@@ -71,6 +73,22 @@ export default function CoveragePage() {
     setName(demoCompanies[t]?.name || "");
   }
 
+  function selectAllChapters() {
+    setChapters(CHAPTERS.map((c) => c.id));
+    setCollectOnly(false);
+  }
+
+  function clearChapters() {
+    setChapters([]);
+    setCollectOnly(false);
+  }
+
+  function quickConfirm() {
+    const msg = validateStep1();
+    if (msg) return setError(msg);
+    setError(null);
+    setStep(4);
+  }
   function toggleChapter(id) {
     setChapters((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
     setCollectOnly(false);
@@ -80,17 +98,10 @@ export default function CoveragePage() {
     setSelectedMaterials((prev) => (prev.includes(mid) ? prev.filter((x) => x !== mid) : [...prev, mid]));
   }
 
-  function handleSideTicker(value) {
-    setTicker(value);
-    if (subjectMode === "DEMO" && value && !/^DEMO/i.test(value)) {
-      setSubjectMode("CN");
-      setName("");
-    }
-  }
-
   async function handleUpload(e) {
     const files = Array.from(e.target.files || []);
     if (!files.length) return;
+    setUploading(true);
     setUploadMsg("上传解析中…");
     const results = [];
     for (const f of files) {
@@ -103,6 +114,7 @@ export default function CoveragePage() {
       }
     }
     setUploadMsg(results.map((r) => `${r.filename}：${r.status === "parsed" ? "已解析" : `未通过（${r.reason}）`}`).join("；"));
+    setUploading(false);
     e.target.value = "";
   }
 
@@ -167,151 +179,37 @@ export default function CoveragePage() {
     }
   }
 
-  function sideCta() {
-    if (step < 4) {
-      const msg = validateStep1() || (step >= 2 ? validateStep2() : null);
-      if (msg) {
-        setError(msg);
-        return;
-      }
-      setError(null);
-      setStep(4);
-      return;
-    }
-    submit();
-  }
-
-  const selectedCount = collectOnly ? 0 : chapters.length;
-  const subjectLabel = subjectMode === "DEMO" ? `${ticker} · ${name}` : `${name}（${subjectMode}:${ticker}）`;
-
+  const subjectLabel = ticker + " · " + name;
+  const types = {annual_report:"年报", announcement:"公告", transcript:"活动记录", industry_notice:"行业调价函"};
+  const locked = uploading || submitting;
   return (
-    <div>
-      <WizardSteps steps={STEPS} current={submitting ? 5 : step} onSelect={(n) => setStep(n)} />
-
-      {error && <div className="alert error">{error}</div>}
-
-      <div className="workspace">
-        {/* ------------------------------ 左侧栏 ------------------------------ */}
-        <aside className="side-card">
-          <div className="side-section">
-            <div className="side-head">
-              <span className="side-label">大章节</span>
-              <button
-                type="button"
-                className="side-link"
-                onClick={() => setChapters(chapters.length === CHAPTERS.length ? [] : CHAPTERS.map((c) => c.id))}
-              >
-                {chapters.length === CHAPTERS.length ? "清空" : "全选"}
-              </button>
-            </div>
-            <div className="side-chapters">
-              {CHAPTERS.map((c) => (
-                <label className="side-check" key={c.id}>
-                  <input type="checkbox" checked={chapters.includes(c.id)} disabled={collectOnly} onChange={() => toggleChapter(c.id)} />
-                  <span>{c.title}</span>
-                </label>
-              ))}
-            </div>
+    <div className="desk">
+      <Progress step={step} back={locked ? null : n => {setStep(n);setError(null)}} subject={step>1 ? subjectLabel : ""}/>
+      {error && <div role="alert" className="alert error">{error}</div>}
+      <section className="slab">
+        {step === 1 && <>
+          <div className="scope-label"><span className="tag">研究范围</span></div>
+          <div className="choices">
+            {CHAPTERS.map(c => <label key={c.id}>
+              <input type="checkbox" checked={chapters.includes(c.id)} onChange={()=>toggleChapter(c.id)}/>
+              <span><b>{c.title.slice(2)}</b><small>{c.desc}</small></span>
+            </label>)}
           </div>
-
-          <div className="side-section">
-            <div className="side-head">
-              <span className="side-label">详细档位</span>
-            </div>
-            <div className="side-options">
-              <button type="button" className={`side-option ${depth === "deep" ? "active" : ""}`} onClick={() => setDepth("deep")}>
-                <strong>深度</strong>
-                <span>更多背景与分析</span>
-              </button>
-              <button type="button" className={`side-option ${depth === "standard" ? "active" : ""}`} onClick={() => setDepth("standard")}>
-                <strong>简约</strong>
-                <span>突出研究要点</span>
-              </button>
-            </div>
+          <div className="quick-actions" aria-label="快捷操作">
+            <span>快捷操作</span>
+            <button type="button" onClick={selectAllChapters}>全选章节</button>
+            <button type="button" onClick={clearChapters}>清空章节</button>
+            <button type="button" onClick={quickConfirm}>快速生成</button>
+          </div>          <div className="settings">
+            <div>整篇详略 <div className="switches">
+              {[["deep","深度"],["standard","简洁"]].map(([v,label])=><button key={v} aria-pressed={depth===v} onClick={()=>setDepth(v)}>{label}</button>)}
+            </div></div>
+            <div>写作指南 <div className="switches">
+              {["1.0","2.0"].map(v=><button key={v} aria-pressed={guide===v} onClick={()=>setGuide(v)}>{v}</button>)}
+            </div></div>
           </div>
-
-          <div className="side-section">
-            <div className="side-head">
-              <span className="side-label">写作 Skill</span>
-            </div>
-            <div className="side-options" style={{ gridTemplateColumns: "repeat(3, 1fr)" }}>
-              <button type="button" className="side-option" disabled title="历史版本仅展示，当前固定使用 Skill 2.4">
-                <strong>Skill 1.0</strong>
-                <span>原始写作指南</span>
-              </button>
-              <button type="button" className="side-option" disabled title="历史版本仅展示，当前固定使用 Skill 2.4">
-                <strong>Skill 2.0</strong>
-                <span>来源与证据</span>
-              </button>
-              <button type="button" className="side-option active" title="当前写作与门禁规则">
-                <strong>Skill 2.4</strong>
-                <span>来源台账与校验</span>
-              </button>
-            </div>
-            <p className="side-hint">生成时使用 Skill 2.4 写作规则；来源台账与门禁在导出时真实校验，初稿仅供人工复核。</p>
-          </div>
-
-          <div className="side-section">
-            <div className="side-head">
-              <span className="side-label">研究标的</span>
-            </div>
-            <input
-              type="text"
-              className="side-input"
-              value={ticker}
-              onChange={(e) => handleSideTicker(e.target.value)}
-              placeholder="A 股代码或公司名"
-            />
-            <button type="button" className="next-btn side-cta" onClick={sideCta} disabled={submitting}>
-              {submitting ? "提交中…" : "生成研报"}
-            </button>
-            <p className="side-hint">输入真实代码（如 600176）会自动切换为真实公司；DEMO 公司使用虚构材料演示。</p>
-          </div>
-        </aside>
-
-        {/* ------------------------------ 右侧主区 ------------------------------ */}
-        <section className="main-card">
-          {step === 1 && (
-            <>
-              <div className="main-title-row">
-                <div>
-                  <h1 className="main-title">选定产出</h1>
-                  <p className="main-sub">选择需要研究的章节和详细档位。</p>
-                </div>
-                <span className="selected-pill">已选 {selectedCount} / {CHAPTERS.length} 章</span>
-              </div>
-              <div className="chapter-options">
-                {CHAPTERS.map((c) => {
-                  const checked = !collectOnly && chapters.includes(c.id);
-                  return (
-                    <label key={c.id} className={`chapter-option ${checked ? "checked" : ""} ${collectOnly ? "disabled" : ""}`}>
-                      <input type="checkbox" checked={checked} disabled={collectOnly} onChange={() => toggleChapter(c.id)} />
-                      <span>
-                        <span className="ch-title">{c.title}</span>
-                        <span className="ch-desc">{c.desc}</span>
-                      </span>
-                    </label>
-                  );
-                })}
-              </div>
-              <div className="main-footer">
-                <span className="hint">章节选择可随时调整；没有依据的章节会明确标注“暂不能判断”。</span>
-                <button type="button" className="next-btn" onClick={goNext}>
-                  下一步：输入标的 →
-                </button>
-              </div>
-            </>
-          )}
-
-          {step === 2 && (
-            <>
-              <div className="main-title-row">
-                <div>
-                  <h1 className="main-title">输入标的</h1>
-                  <p className="main-sub">输入公司名称与代码，设定研究截止时刻（Asia/Shanghai）。</p>
-                </div>
-                <span className="selected-pill">{subjectMode === "DEMO" ? "DEMO 演示" : "真实公司"}</span>
-              </div>
+        </>}
+        {step===2 && <>
               <div className="grid-2">
                 <label className="field">
                   公司来源
@@ -375,75 +273,31 @@ export default function CoveragePage() {
                   当前未配置模型密钥：真实公司研究将返回服务限制并登记缺口；可在首页改用 DEMO 演示公司。
                 </div>
               )}
-              <div className="main-footer">
-                <button type="button" className="btn ghost" onClick={goBack}>← 上一步</button>
-                <button type="button" className="next-btn" onClick={goNext}>下一步：准备材料 →</button>
-              </div>
-            </>
-          )}
-
-          {step === 3 && (
-            <>
-              <div className="main-title-row">
-                <div>
-                  <h1 className="main-title">准备材料</h1>
-                  <p className="main-sub">选择演示材料或上传可定位的真实材料（txt / md / csv / json / pdf，≤10MB）。</p>
-                </div>
-                <span className="selected-pill">
-                  已选 {selectedMaterials.length + uploads.length} 份材料
-                </span>
-              </div>
-              {subjectMode === "DEMO" ? (
-                <>
-                  <p className="muted small" style={{ marginTop: 0 }}>
-                    不勾选时使用该公司全部常规演示材料；DEMO 材料全部虚构，仅用于演示同一业务图。
-                  </p>
-                  <div className="check-list">
-                    {demoMaterials.map((m) => (
-                      <label className="check-item" key={m.material_id}>
-                        <input type="checkbox" checked={selectedMaterials.includes(m.material_id)} onChange={() => toggleMaterial(m.material_id)} />
-                        <span>
-                          <strong>{m.title}</strong> <span className="mono muted">{m.material_id}</span>
-                          <span className="muted small"> · {demoCompanies[m.company]?.name || m.company} · {m.doc_type} · 虚构</span>
-                        </span>
-                      </label>
-                    ))}
-                  </div>
-                </>
-              ) : (
-                <p className="muted small" style={{ marginTop: 0 }}>
-                  真实公司请上传可定位的材料；DEMO 虚构材料不能用于真实公司。上传时间即材料披露时间（保守的“当时可知”口径）。
-                </p>
-              )}
-              <div className="section-label">上传自己的材料</div>
-              <input type="file" multiple onChange={handleUpload} accept=".txt,.md,.csv,.json,.pdf" />
-              {uploadMsg && <p className="muted small">{uploadMsg}</p>}
-              {uploads.length > 0 && (
-                <ul className="small" style={{ margin: "6px 0 0" }}>
-                  {uploads.map((u) => (
-                    <li key={u.material_id}>
-                      {u.filename} · <span className="mono">{u.material_id}</span> · 已解析
-                    </li>
-                  ))}
-                </ul>
-              )}
-              <div className="main-footer">
-                <button type="button" className="btn ghost" onClick={goBack}>← 上一步</button>
-                <button type="button" className="next-btn" onClick={goNext}>下一步：确认设置 →</button>
-              </div>
-            </>
-          )}
-
-          {step === 4 && (
-            <>
-              <div className="main-title-row">
-                <div>
-                  <h1 className="main-title">确认并生成研报</h1>
-                  <p className="main-sub">检查设置无误后开始研究；生成过程可在进度页查看。</p>
-                </div>
-                <span className="selected-pill">{depth === "deep" ? "深度档" : "简约档"}</span>
-              </div>
-
+        </>}
+        {step===3 && <>
+          {subjectMode==="DEMO" ? <>
+            <div className="row between"><strong>虚构演示材料 · {name}</strong>
+              <select aria-label="材料类型" value={kind} onChange={e=>setKind(e.target.value)}>
+                <option value="">全部类型</option>
+                {[...new Set(demoMaterials.map(m=>m.doc_type))].map(t=><option key={t} value={t}>{types[t]||t}</option>)}
+              </select>
+            </div>
+            <p className="muted">未勾选时使用该公司全部常规演示材料。筛选仅改变列表显示。</p>
+            {demoMaterials.filter(m=>!kind||m.doc_type===kind).map(m=>
+              <label className="check-item" key={m.material_id}>
+                <input type="checkbox" checked={selectedMaterials.includes(m.material_id)} onChange={()=>toggleMaterial(m.material_id)}/>
+                {m.title} · {types[m.doc_type]||m.doc_type}
+              </label>)}
+          </> : <p>暂未接入自动推荐。请上传研报或财报，上传时间视为披露时间，晚于研究截止时刻的材料无法采用。</p>}
+          <p>上传补充材料 · TXT / MD / CSV / JSON / PDF，每份不超过 10 MB</p>
+          <input aria-label="上传材料" disabled={locked} type="file" multiple onChange={handleUpload} accept=".txt,.md,.csv,.json,.pdf"/>
+          <p role="status">{uploadMsg}</p>
+          {uploads.map(u=><div key={u.material_id}>{u.filename} · {u.parsed_rows} 行
+            <button className="btn ghost" onClick={()=>setUploads(old=>old.filter(i=>i!==u))}>移除</button>
+          </div>)}
+        </>}
+        {step===4 && <>
+          <p>{depth==="deep"?"深度":"简洁"} · 写作指南 {guide} · {guide==="2.0"?"驱动因素、反证和验证条件":"事实与主要观点"}（仅供阅读参考，不改变生成设置）</p>
               <div className="grid-2">
                 <div className="block">
                   <div className="block-title">研究标的</div>
@@ -480,16 +334,17 @@ export default function CoveragePage() {
                 </span>
               </label>
 
-              <div className="main-footer">
-                <button type="button" className="btn ghost" onClick={goBack}>← 上一步</button>
-                <button type="button" className="next-btn" onClick={submit} disabled={submitting}>
-                  {submitting ? "正在提交…" : "开始生成研报 →"}
-                </button>
-              </div>
-            </>
-          )}
-        </section>
+        </>}
+      </section>
+      <div className="desk-actions">
+        {step>1 && <button className="step-action" disabled={locked} onClick={goBack}>上一步</button>}
+        <button className={step === 4 && collectOnly ? "forward" : "forward step-action"} disabled={locked || !chapters.length} onClick={step===4?submit:goNext}>
+          {submitting?"提交中…":step===4?collectOnly?"收集材料":"生成初稿":step===2?"查询资料":"下一步"}
+        </button>
       </div>
     </div>
   );
 }
+
+
+

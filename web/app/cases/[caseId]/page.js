@@ -211,7 +211,7 @@ export default function CasePage() {
             {view.is_current ? <span className="pill info">当前版本</span> : <span className="pill neutral">历史版本</span>}
           </div>
         </div>
-        <div className="row between" style={{ borderTop: "1px solid #f0ebe0", paddingTop: 12 }}>
+        <div className="row between" style={{ borderTop: "1px solid var(--line)", paddingTop: 12 }}>
           <div className="row">
             {(view.versions || []).map((v) => (
               <button key={v.version_id} className={`version-btn ${v.version_id === versionId ? "active" : ""}`} onClick={() => switchVersion(v.version_id)}>
@@ -243,6 +243,8 @@ export default function CasePage() {
           </button>
         ))}
       </div>
+
+      <div className="case-tab-scroll">
 
       {/* ------------------------------ 验证卡 ------------------------------ */}
       {tab === "card" && (
@@ -687,6 +689,7 @@ export default function CasePage() {
         </div>
       )}
 
+      </div>
       {evidenceId && <EvidenceDrawer caseId={caseId} evidenceId={evidenceId} onClose={() => setEvidenceId(null)} />}
       {calcObj && (
         <CalcDrawer
@@ -750,3 +753,4 @@ function ChangeSummaryItem({ c }) {
   }
   return <div>{JSON.stringify(c)}</div>;
 }
+

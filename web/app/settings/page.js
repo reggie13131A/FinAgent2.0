@@ -1,0 +1,2 @@
+import "../about.css";
+export default function SettingsPage(){return <article className="about-page"><header className="about-heading"><h1>系统设置</h1><p>系统运行与个性化配置</p></header><section className="about-card settings-placeholder"><h2>个性化</h2><p>以下信息用于生成研究任务时的个性化提示词，当前仅在本地填写和展示，尚未接入后端保存接口。</p><label>风险偏好<textarea placeholder="例如：稳健型，优先控制回撤，接受有限波动" /></label><label>投资目标<textarea placeholder="例如：中长期资本增值，关注现金流质量" /></label><label>目前持仓<textarea placeholder="例如：股票代码、名称、持仓比例" /></label><label>总资金<input placeholder="请输入总资金规模" /></label></section></article>}
