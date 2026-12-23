@@ -1,4 +1,5 @@
 "use client";
+import Progress from "../../../components/progress";
 
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
@@ -100,12 +101,13 @@ export default function RunPage() {
   const terminal = run && (run.status === "succeeded" || run.status === "failed");
 
   return (
-    <div>
+    <div className={run?.mode==="coverage"?"desk":""}>
+      {run?.mode==="coverage" && <Progress step={5}/>}
       <div className="workspace" style={{ gridTemplateColumns: "1fr" }}>
         <section className="main-card">
           <div className="main-title-row">
             <div>
-              <h1 className="main-title">研究进行中</h1>
+              <h1 className="main-title">{terminal ? run.status==="succeeded"?"研究完成":"研究失败" : "研究进行中"}</h1>
               <p className="main-sub">
                 运行 <span className="mono">{runId}</span>
                 {run && (

@@ -1,5 +1,7 @@
-import Link from "next/link";
 import "./globals.css";
+import "./studio.css";
+import "./sidebar.css";
+
 import Nav from "../components/nav";
 
 export const metadata = {
@@ -9,29 +11,13 @@ export const metadata = {
 
 export default function RootLayout({ children }) {
   return (
-    <html lang="zh-CN">
+    <html lang="zh-CN" suppressHydrationWarning>
+      <head>
+        <script dangerouslySetInnerHTML={{__html: `try { if(localStorage.getItem('fin-theme')==='light') document.documentElement.dataset.theme='light' } catch {}`}} />
+      </head>
       <body>
-        <header className="topbar">
-          <Link href="/" className="brand">
-            <span className="brand-mark">研</span>
-            <span className="brand-text">
-              <span className="brand-title">AI 投研工作台</span>
-              <span className="brand-sub">DEEP STOCK RESEARCH · MVP</span>
-            </span>
-          </Link>
-          <Nav />
-          <div className="topbar-badges">
-            <span className="topbar-badge">
-              <span className="dot" />
-              研究工作台
-            </span>
-            <span className="topbar-badge amber">初稿需人工复核</span>
-          </div>
-        </header>
-        <main className="container">{children}</main>
-        <footer className="footer">
-          研究工作底稿 · 事实、情景与缺口分开标注 · 正式交付未通过 Skill 2.4 门禁时仅提供工作底稿
-        </footer>
+        <Nav />
+        <div className="dashboard-content"><main className="container">{children}</main></div>
       </body>
     </html>
   );

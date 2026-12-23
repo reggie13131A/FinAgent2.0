@@ -12,11 +12,11 @@ const MODE_LABEL = {
 };
 
 const STEPS = [
-  { n: 1, title: "选定产出", sub: "章节 + 档位" },
+  { n: 1, title: "选产出物", sub: "章节 + 档位" },
   { n: 2, title: "输入标的", sub: "公司 / 代码" },
-  { n: 3, title: "准备材料", sub: "演示材料 / 上传" },
-  { n: 4, title: "确认生成", sub: "检查设置" },
-  { n: 5, title: "产出研报", sub: "可溯源初稿" },
+  { n: 3, title: "推荐研报和财报", sub: "演示材料 / 上传" },
+  { n: 4, title: "整合材料", sub: "检查设置" },
+  { n: 5, title: "产出初稿", sub: "可溯源初稿" },
 ];
 
 export default function HomePage() {
@@ -30,7 +30,7 @@ export default function HomePage() {
   }, []);
 
   return (
-    <div>
+    <div className="home-dashboard">
       {error && (
         <div className="alert error">
           {error}。请在 backend 目录启动 API：<span className="mono">.venv/Scripts/python.exe -m uvicorn app.main:app --port 8000</span>
@@ -56,10 +56,10 @@ export default function HomePage() {
           <div>
             <div className="hero-kicker">REPORT GENERATION · 研报产出</div>
             <h1>从资料到可溯源研报，按步骤完成</h1>
-            <p>选定章节与档位 → 输入公司代码 → 准备材料 → 生成研报。事实、情景与缺口分开标注，每个数字都能回到原文或复算。</p>
+            <p>选定章节与档位 → 输入公司代码 → 推荐研报和财报 → 生成研报。事实、情景与缺口分开标注，每个数字都能回到原文或复算。</p>
           </div>
           <Link className="hero-cta" href="/new/coverage">
-            开始生成研报 →
+            开始生成研报
           </Link>
         </div>
         <div className="hero-side">
@@ -91,11 +91,12 @@ export default function HomePage() {
       </div>
 
       <div className="grid-2">
-        <div className="card">
+        <div className="card archive-panel">
           <div className="card-title">
-            <h2>已有研究档案</h2>
+            <h2 id="archives">已有研究档案</h2>
             <span className="selected-pill">{cases.length} 个</span>
           </div>
+          <div className="archive-scroll">
           {cases.length === 0 && <div className="empty">还没有研究档案。从上方“开始生成研报”或“观点验证”开始。</div>}
           {cases.map((c) => {
             const latest = (c.versions || [])[c.versions.length - 1];
@@ -133,9 +134,10 @@ export default function HomePage() {
               </div>
             );
           })}
+          </div>
         </div>
 
-        <div className="card">
+        <div className="card materials-panel">
           <div className="card-title">
             <h2>DEMO 演示材料（全部虚构）</h2>
             <span className="pill neutral">命名空间隔离</span>
@@ -178,3 +180,4 @@ export default function HomePage() {
     </div>
   );
 }
+

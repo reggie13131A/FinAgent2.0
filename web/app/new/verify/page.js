@@ -318,7 +318,7 @@ export default function VerifyPage() {
               </div>
               <div className="main-footer">
                 <span className="hint">观点越具体，越容易拆出可证伪假设与失效条件。</span>
-                <button type="button" className="next-btn" onClick={goNext}>下一步：选择标的 →</button>
+                <button type="button" className="next-btn step-action" onClick={goNext}>下一步：选择标的 →</button>
               </div>
             </>
           )}
@@ -385,8 +385,8 @@ export default function VerifyPage() {
                 </div>
               )}
               <div className="main-footer">
-                <button type="button" className="btn ghost" onClick={goBack}>← 上一步</button>
-                <button type="button" className="next-btn" onClick={goNext}>下一步：准备材料 →</button>
+                <button type="button" className="btn ghost step-action" onClick={goBack}>← 上一步</button>
+                <button type="button" className="next-btn step-action" onClick={goNext}>下一步：准备材料 →</button>
               </div>
             </>
           )}
@@ -435,8 +435,8 @@ export default function VerifyPage() {
                 </ul>
               )}
               <div className="main-footer">
-                <button type="button" className="btn ghost" onClick={goBack}>← 上一步</button>
-                <button type="button" className="next-btn" onClick={goNext}>下一步：情景假设 →</button>
+                <button type="button" className="btn ghost step-action" onClick={goBack}>← 上一步</button>
+                <button type="button" className="next-btn step-action" onClick={goNext}>下一步：情景假设 →</button>
               </div>
             </>
           )}
@@ -476,7 +476,7 @@ export default function VerifyPage() {
               </label>
 
               <div className="main-footer">
-                <button type="button" className="btn ghost" onClick={goBack}>← 上一步</button>
+                <button type="button" className="btn ghost step-action" onClick={goBack}>← 上一步</button>
                 <button type="button" className="next-btn" onClick={submit} disabled={submitting}>
                   {submitting ? "正在提交…" : "开始验证观点 →"}
                 </button>

@@ -154,13 +154,13 @@ export default function RefreshPage() {
 
       <div className="workspace">
         {/* ------------------------------ 左侧栏 ------------------------------ */}
-        <aside className="side-card">
-          <div className="side-section">
+        <aside className="side-card refresh-side-card">
+          <div className="side-section refresh-archives-section">
             <div className="side-head">
               <span className="side-label">已有档案</span>
               <span className="side-link" style={{ cursor: "default" }}>{cases.length} 个</span>
             </div>
-            <div className="side-chapters">
+            <div className="side-chapters refresh-archives-scroll">
               {cases.length === 0 && <span className="side-hint">还没有档案，请先完成一次研报产出或观点验证。</span>}
               {cases.map((c) => (
                 <button
@@ -262,7 +262,7 @@ export default function RefreshPage() {
 
               <div className="main-footer">
                 <span className="hint">选择当前版本作为父版本；过期父版本会被后端 409 拒绝。</span>
-                <button type="button" className="next-btn" onClick={() => setStep(2)} disabled={!versionDetail}>
+                <button type="button" className="next-btn step-action" onClick={() => setStep(2)} disabled={!versionDetail}>
                   下一步：调整变化 →
                 </button>
               </div>
@@ -271,6 +271,7 @@ export default function RefreshPage() {
 
           {step === 2 && versionDetail && (
             <>
+              <div className="refresh-changes-scroll">
               <div className="main-title-row">
                 <div>
                   <h1 className="main-title">调整变化</h1>
@@ -370,10 +371,11 @@ export default function RefreshPage() {
                   </label>
                 </div>
               </div>
+              </div>
 
               <div className="main-footer">
-                <button type="button" className="btn ghost" onClick={() => setStep(1)}>← 上一步</button>
-                <button type="button" className="next-btn" onClick={() => setStep(3)}>下一步：确认更新 →</button>
+                <button type="button" className="btn ghost step-action" onClick={() => setStep(1)}>← 上一步</button>
+                <button type="button" className="next-btn step-action" onClick={() => setStep(3)}>下一步：确认更新 →</button>
               </div>
             </>
           )}
@@ -406,7 +408,7 @@ export default function RefreshPage() {
               </div>
 
               <div className="main-footer">
-                <button type="button" className="btn ghost" onClick={() => setStep(2)}>← 上一步</button>
+                <button type="button" className="btn ghost step-action" onClick={() => setStep(2)}>← 上一步</button>
                 <button type="button" className="next-btn" onClick={submit} disabled={submitting}>
                   {submitting ? "正在提交…" : "生成新版本 →"}
                 </button>
