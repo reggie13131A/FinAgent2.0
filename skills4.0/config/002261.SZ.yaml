@@ -1,0 +1,158 @@
+# 近期追踪配置：拓维信息（002261.SZ）
+# 用法：python skills4.0/scripts/recent_track.py fetch  --config skills4.0/config/002261.SZ.yaml --days 7
+#       python skills4.0/scripts/recent_track.py brief  --config skills4.0/config/002261.SZ.yaml --days 5
+#
+# 本文件是"盯什么"的唯一真源：改关键词、同业、观察清单只改这里，不改脚本。
+
+meta:
+  ticker: "002261.SZ"
+  code: "002261"
+  market: "SZ"                 # SZ | SH
+  name: "拓维信息"
+  secid: "0.002261"            # 0.=深市 1.=沪市
+  industry: "软件开发"
+  boards:
+    - {code: "BK0737", name: "软件开发"}
+
+# 基准报告（skills2.5 产出）。缺失则不得出简报，须先走首次覆盖。
+base:
+  registry: "../../拓维信息_v2_registry.yaml"
+  sources: "../../拓维信息_v2_sources.yaml"
+  report: "../../拓维信息_公司深度报告_v2.docx"
+  version: "v2.0"
+  report_date: "2026-12-10"
+  data_cutoff: "2026-12-08"
+  rating: "减持"
+  target_price: {low: 7.0, mid: 10.6, high: 15.0}
+  latest_report_period: "2026Q3"
+  valuation_method: "SOTP"
+  # base ch2 投资逻辑（逐条复核的对象，改 base 时必须同步这里）
+  logic:
+    - {id: "L1", name: "订单弹性", variable: "在手订单/合同负债", desc: "90—100 亿在手订单与移动智算 16.7 亿份额转化为收入"}
+    - {id: "L2", name: "生态稀缺", variable: "昇腾供给/鸿蒙产品化", desc: "昇腾整机 A 股第二 + 鸿蒙软件第二曲线"}
+    - {id: "L3", name: "盈利拐点", variable: "毛利率/扣非", desc: "低毛利硬件收缩后毛利率结构性改善，扣非转正"}
+  # base ch4 风险（简报只引用编号，不重写）
+  risks:
+    - "R1 芯片供给与订单交付不及预期"
+    - "R2 硬件占比回升压制毛利率"
+    - "R3 鸿蒙业务收入体量小、短期难贡献利润"
+
+# 同业（用于"是 Alpha 还是 Beta"的对照）
+peers:
+  - {name: "中科曙光", secid: "1.603019"}
+  - {name: "神州数码", secid: "0.000034"}
+  - {name: "软通动力", secid: "0.301236"}
+
+indices:
+  - {name: "上证指数", secid: "1.000001"}
+  - {name: "深证成指", secid: "0.399001"}
+  - {name: "创业板指", secid: "0.399006"}
+  - {name: "沪深300", secid: "1.000300"}
+
+monitor:
+  # 行业/产业关键词（全站搜索，命中后按媒体白名单定级）
+  industry_keywords:
+    - "拓维信息"
+    - "开源鸿蒙"
+    - "昇腾"
+    - "算力"
+    - "信创"
+    - "国产算力"
+  # 政策关键词（政策栏目过滤；标题与摘要都命中不到即丢弃）
+  policy_keywords:
+    - "人工智能"
+    - "算力"
+    - "信创"
+    - "数据要素"
+    - "国产化"
+    - "政策"
+    - "规划"
+    - "补贴"
+    - "关税"
+    - "资本市场"
+    - "MLF"
+    - "降准"
+    - "降息"
+    - "流动性"
+    - "民营经济"
+    - "央企"
+    - "出口管制"
+    - "以旧换新"
+    - "扩内需"
+  # 大盘关键词（7×24 快讯过滤）
+  market_keywords:
+    - "沪指"
+    - "创业板指"
+    - "成交额"
+    - "两融"
+    - "北向"
+    - "降准"
+    - "降息"
+    - "LPR"
+    - "社融"
+  # 官方机构与官方媒体白名单：命中即 L2，否则 L4
+  official_orgs:
+    - "国务院"
+    - "国家发展改革委"
+    - "国家发改委"
+    - "工业和信息化部"
+    - "工信部"
+    - "中国证监会"
+    - "证监会网站"
+    - "财政部"
+    - "中国人民银行"
+    - "央行网站"
+    - "国家统计局"
+    - "商务部"
+    - "国家能源局"
+    - "中央网信办"
+  official_media:
+    - "新华社"
+    - "新华财经"
+    - "人民日报"
+    - "中国政府网"
+    - "央视新闻"
+    - "央视财经"
+    - "新闻联播"
+    - "经济日报"
+    - "证券时报"
+    - "上海证券报"
+    - "中国证券报"
+    - "证券日报"
+    - "中国证券网"
+    - "中证网"
+    - "国家统计局"
+  # 行业资讯只认"顶格官方"，避免证券报的选股/资金流栏目被当成一级信源
+  top_official_media:
+    - "新华社"
+    - "人民日报"
+    - "中国政府网"
+    - "央视新闻"
+    - "经济日报"
+
+# 盘中异动判定规则（由日线派生，均为结构化行情数据）
+intraday_rules:
+  pct_change_abs: 5.0     # 单日涨跌幅绝对值 ≥ 5%
+  turnover: 10.0          # 换手率 ≥ 10%
+  amplitude: 8.0          # 振幅 ≥ 8%
+  amount_ratio: 2.0       # 成交额 / 近 20 日均额 ≥ 2
+  high_low_60d: true      # 创 60 日新高/新低（仅作辅助条件，需伴随 3% 以上波动）
+  severity3:              # 重大异动：进简报时间轴
+    pct_abs: 9.5
+    turnover: 25.0
+    amount_ratio: 3.0
+  timeline_max: 8         # 时间轴最多列几条异动，其余在正文说明并留存于 news.jsonl
+
+# 未来 30 天观察清单（写进简报第六节；可按事件增删）
+watchlist:
+  - {item: "2026 年报业绩预告", trigger: "1 月底前披露", action: "跑财报前瞻（3.0 T1），复核盈利拐点逻辑"}
+  - {item: "单季扣非", trigger: "由负转正且连续 2 季", action: "上修预测，触发目标价重估（T3）"}
+  - {item: "毛利率", trigger: "单季跌破 15%", action: "下调 2026E 毛利率假设，逻辑三判证伪"}
+  - {item: "股价相对目标价", trigger: "回落至中枢 ±10% 以内", action: "复核评级档位，评估是否调整"}
+  - {item: "鸿蒙/昇腾订单公告", trigger: "单笔 ≥5 亿元", action: "登记入订单台账，评估收入确认节奏"}
+
+# 采集参数
+window:
+  fetch_days: 7          # fetch 默认回溯自然日
+  brief_days: 5          # brief 默认交易日窗口
+  max_announcement_content: 15   # 单次最多拉几篇公告全文（控请求量）

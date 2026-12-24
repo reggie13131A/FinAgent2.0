@@ -91,8 +91,8 @@ export default function HomePage() {
           </Link>
           <Link className="entry" href="/new/refresh">
             <div className="kicker">RECENT TRACKING · 近期追踪</div>
-            <h2>对比新增信息，看看原判断变了没有</h2>
-            <p>有新公告、财报或假设变化时，增量生成新版本并逐条对比；旧版本永久保留、可打开。</p>
+            <h2>最近 14 天出了什么事，原判断要不要动</h2>
+            <p>持续捕捉公告、业绩预告、盘中异动、行业与政策资讯（留存链接与时间戳），点一下生成券商点评式近期简报。</p>
             <div className="go">进入近期追踪 →</div>
           </Link>
         </div>

@@ -13,3 +13,9 @@ __pycache__/
 # Node / Next.js
 web/node_modules/
 web/.next/
+
+# 近期追踪（skills4.0）运行时产物：按标的落盘的资讯库与生成的简报不随仓库提交
+skills4.0/data/600143.SH/
+skills4.0/output/金发科技_*
+skills4.0/output/gate_manifest.json
+skills4.0/output/gate_report.md

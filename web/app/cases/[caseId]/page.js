@@ -214,6 +214,13 @@ export default function CasePage() {
             </Link>
             <Link
               className="btn small"
+              href={`/new/refresh?case_id=${caseId}`}
+              title="跟踪最近 14 天资讯并生成近期简报"
+            >
+              近期追踪
+            </Link>
+            <Link
+              className="btn small"
               href={`/portfolio?symbol=${encodeURIComponent(view.subject.ticker || "")}&name=${encodeURIComponent(view.subject.name || "")}&asOf=${encodeURIComponent(view.as_of || "")}&versionId=${versionId || ""}`}
               title="带上这只股票和截止日，去做仓位测算"
             >

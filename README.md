@@ -27,12 +27,16 @@
 │  │  ├─ skill_charts.py           # 图表生成：调用 skill charts.py，从快照数据生成并嵌入 Word（B26/B27）
 │  │  ├─ skill_model.py            # 三表模型：五表联动工作簿 + 缓存值注入 + skill verify 复核（B28）
 │  │  ├─ portfolio.py / risk.py / position.py / disclosures.py  # 第四阶段：收益矩阵、尾部与归因、单股参考上限、披露穿透与方案比较
+│  │  ├─ tracking.py               # 近期追踪（skills4.0 工作流集成）：基准→config、六通道采集、时间线、LLM 补判断、R01—R10 门禁、自动监控
 │  │  ├─ task_retry.py             # 失败任务补跑（POST …/versions/{vid}/retry）
 │  │  └─ adapters/                 # 材料解析、LLM、东财三表/研报、巨潮公告题录与 PDF 正文（cninfo）、腾讯行情、博查检索、DEMO 夹具
-│  ├─ tests/                       # 167 个后端测试（领域、数据层、研究员工厂、Skill 2.4、样本 A/B、T01–T14、大盘量化、综合分析、仓位）
+│  ├─ tests/                       # 174 个后端测试（领域、数据层、研究员工厂、Skill 2.4、样本 A/B、T01–T14、大盘量化、综合分析、仓位、近期追踪）
 │  ├─ requirements.txt / requirements.lock
 │  └─ pytest.ini
 ├─ skills2.4/skills2.0/            # 用户提供的 Skill 2.4（yanbao-writer v2.4）：SKILL.md、references、scripts
+├─ skills2.5/                      # 基本面写作升级版（ch0–ch5、三表/溯源/版式手册，对 2.4 仅修补一处）
+├─ skills3.0/                      # 持续覆盖方法（T0 全局约束、T1 财报点评、T3 目标价归因、T7 东财接口手册、T8 模板）
+├─ skills4.0/                      # 近期追踪工作流：SKILL.md、R0 规范、R1 简报模板、scripts/recent_track.py、config/样例 data/output
 ├─ web/                            # Next.js 15 App Router 工作台（采用用户改写的 web2.0 界面）
 │  ├─ app/                         # 首页、基本面分析 /new/coverage、综合分析 /analysis、近期追踪 /new/refresh、
 │  │  │                            # 量化分析 /quant、仓位方案 /portfolio、运行进度 /runs/[runId]、
@@ -98,6 +102,7 @@ shortcut login        # 需用户在本机浏览器完成 Shortcut 账号登录�
 | `MARKET_BASELINE_SNAPSHOT` | `backend/vendor/market_regime/snapshot/market_v3.csv` | 随交付包 vendor 的冻结基线快照 |
 | `MARKET_CACHE_DIR` | `data/market` | 沪深300 行情与交易日历缓存目录 |
 | `MARKET_AUTO_UPDATE` / `MARKET_UPDATE_HOUR` / `MARKET_UPDATE_MINUTE` | `1` / `18` / `5` | 后端进程内每日自动更新大盘快照（周末跳过），状态见 `/api/health` 的 `market_update`；应用关闭时不会更新，可改挂系统计划任务执行 `python -m app.market_batch` |
+| `TRACKING_AUTO_MINUTES` | `30` | 近期追踪自动监控间隔：后端每隔 N 分钟对已建档真实 A 股跑一轮 skills4.0 六通道采集（`0` 关闭）；状态见 `/api/health` 的 `tracking` |
 | `BUDGET_*` | standard 12/16、deep 24/32 | 模型调用与检索调用上限 |
 | `MAX_CONCURRENCY` | `3` | 巨潮 PDF 下载并发数（1 至 5），研究后台线程池固定 2 个工作线程 |
 
@@ -164,7 +169,7 @@ cd backend
 ./.venv/Scripts/python.exe -m pytest tests/ -q
 ```
 
-当前结果：`167 passed`。测试全部走真实 Store、真实五节点图与 FastAPI 应用（临时目录数据库），不依赖外部网络（大盘量化批处理测试用交付包自带夹具离线跑通）。
+当前结果：`174 passed`。测试全部走真实 Store、真实五节点图与 FastAPI 应用（临时目录数据库），不依赖外部网络（大盘量化批处理测试用交付包自带夹具离线跑通）。
 
 ```bash
 cd web
@@ -191,6 +196,7 @@ npm run build      # Next.js 生产构建
 | `tests/test_quote_check.py` | 真实财务/公告等数据源的报价与字段一致性校验 |
 | `tests/test_websearch.py` | 博查检索适配：未配置密钥降级、只读线索不作为事实证据、错误处理 |
 | `tests/test_task_retry.py` | 失败任务补跑：`POST /api/cases/{id}/versions/{vid}/retry` 契约与状态恢复 |
+| `tests/test_tracking.py` | 近期追踪（skills4.0 集成）：代码/市场映射、从基准快照生成 config 与 base 三件、DEMO 拒绝、时间线窗口过滤与倒序、逻辑复核归一化、总览输出、无密钥明确报错 |
 | `web/tests/portfolioMath.test.mjs` | 11 项前端测试：真实 A 股/ETF/DEMO 代码、金额校验、有理数舍入、参考上限、三档方案、直接与基金穿透合并、未知披露、CE 与预算内排序 |
 | `web/tests/direction.test.mjs` | 方向模型展示：只在同一实际截止日展示、`reference_only` 约束、缺失时不伪造方向 |
 
@@ -235,6 +241,13 @@ npm run build      # Next.js 生产构建
   - 定稿由 `pipeline._apply_reference_verify_context()` 合成：`BLK-ANSWER` 改为「综合判断」，分 ① 基本面复核（准入证据数、核验通过论断数、缺口数/影响结论数、审查阻断、3 条关键已核验事实带引用）② 市场与量化环境（沪深300 趋势、20 日年化波动、波动档位、未来 5 日高波动概率、10 日上涨概率对比历史基准）③ 时机评估（规则合成：基本面完整度 × 市场波动档位 + 下次核验事件 → 是否具备出手条件与仓位节奏，明确「只判断波动环境，不证明或推翻公司披露、不预测个股涨跌」）；`BLK-MARKET-CONTEXT`（note，标题「量化与时机评估」）保留冻结的 `investment_view` 供追溯。
   - 页面上的「原研报观点摘录 · 研报时点（脚本生成）」由 `compose()` 模板摘录，不是模型生成的新观点；默认问题文本也会把原研报结论摘录带入观点框，可自行改写。
 - **纯享阅读模式与档案管理**：`/cases/[caseId]/read` 全屏单节渲染（顶栏返回、进度条、章节 chips、上一节/下一节），一次只渲染当前一节；首页对尚无版本的档案不再显示「阅读」，改为运行状态 +「查看运行进度」；`DELETE /api/cases/{case_id}` 在事务内清理该档案的 run_scratch/usage_log/checkpoints/快照/运行/证据/来源/事件（运行中 409，不存在 404）；案例页头部提供「算仓位」按钮，把股票代码、名称、截止日与版本带入 `/portfolio`。
+- **近期追踪（skills2.5 / skills3.0 / skills4.0 工作流集成）**：
+  - **入口**：`/new/refresh?case_id=…`（侧栏「近期追踪」、首页入口、案例页头部「近期追踪」按钮），左栏选择已有档案（仅当前版本），先把基准研报的结论/投资逻辑/风险作为锚点。
+  - **基准与配置**：`backend/app/tracking.py` 从基准快照生成 `skills4.0` 配置与 base 三件（`data/tracking/<case>/config.yaml`、`base/registry.yaml`、`base/sources.yaml`、`base/<名称>_<版本>_基准研报.md`；DEMO 不支持）。投资逻辑从 `T-THESIS` 已核验论断抽 1—3 条（短名称如「逻辑1·收入」）；风险取自风险项或风险块；观察项取自下次核验；行业关键词从基准正文自动抽取产品词，可用 `data/tracking/_overrides/<TICKER>.yaml` 覆盖评级、目标价、同业、板块、行业/政策关键词、观察清单与逻辑。skills4.0 原始脚本与文档保持不改。
+  - **采集与留存**：后台调用 `skills4.0/scripts/recent_track.py fetch --days 14`，六通道（公司公告、业绩预告、日线派生盘中异动、行业全站搜索、大盘、政策）写入 `skills4.0/data/<ticker>/news.jsonl`（append-only，按 `pub_time` 升序，含 tier/primary/url/pub_time/quote/fetched_at）与 `snapshot.json`；按 `id` 去重。窗口固定为查询日向前 14 个自然日（简报用约 10 个交易日，覆盖周五盘后与周末政策）。
+  - **自动监控**：打开追踪页时若该标的超过 10 分钟未抓取会自动后台补抓并轮询刷新；后端 lifespan 每 `TRACKING_AUTO_MINUTES`（默认 30 分钟）对所有已建档真实 A 股跑一轮采集，`/api/health` 的 `tracking` 暴露状态；界面每 30 秒静默刷新时间线，未读新资讯自动出现。
+  - **近期简报**：`POST /api/tracking/{case_id}/briefs` 后台三步：① 脚本 `brief --days 10` 生成事实与来源骨架（事件/投资要点▌/基本数据/盈利预测/相关研究/信息来源，事实段与 [S#] 已填好）；② DeepSeek 把骨架里 `〔待判〕` 补成有倾向的判断——提示词加载 skills4.0 R0/R1 全文与 skills3.0 T0 的接口契约/单季口径摘录，硬性要求保留信息来源与 [S#]、正文 850—1400 字、每段 ≤240 字、逻辑复核逐条给强化/中性/证伪、归因落三态；③ 脚本 `validate` 跑 R01—R10，若可修复门禁（R02/R03/R04/R07/R08/R09/R10）未过自动修一轮；R05/R06 等数据类门禁未过保留为草稿并在界面点名原因。结果（markdown、门禁逐条、模型配置）落盘 `data/tracking/<case>/briefs/<TB-…>.json`，支持历史切换与 Markdown 下载。
+  - 模型输出若把逻辑名称与「强化/中性/证伪」写得相隔太远，`_normalize_logic_verdicts()` 只做格式归一（在名称后紧贴补上 `=原判定`，找不到名称时在「基本数据」前补一行默认中性），不改变判断语义。
 - **仓位与账户风险模拟（第四阶段 V0.1 → V0.2 → V0.3）**：
   - **V0.1（保留）**：`risk.py` + `position.py` + `POST /api/portfolio/simulate` 保留单股参考上限与 ES95/VaR95 旧接口，旧测试继续通过；行情来自 `adapters/market.py`（腾讯财经公开前复权日线，支持 A 股与场内 ETF；DEMO 使用本地夹具 `fixtures/demo_market_dates.json` + 确定性合成价格，生产环境 `APP_ENV=production` 拒绝 DEMO）。
   - **共同收益矩阵**：`POST /api/portfolio/returns` 按上海交易日历取最近 1,260 个已收盘交易日，先建日历再放价格，行与行对应同一对起止日期；任一证券在窗口中缺价时只剔除受影响的整行，逐证券记录 `missing_by_symbol` 与 `dropped_count`，共同窗口不足 500 返回 422 `INSUFFICIENT_HISTORY` 并附实际行数、最低要求与缺口统计。
@@ -271,6 +284,10 @@ npm run build      # Next.js 生产构建
 | POST | `/api/portfolio/disclosures` | V0.4 截止日可用披露：入参 `etf_codes`、`as_of`；返回截止时刻、`source`、`notice`、`industry_effective_date`、`industry_map` 与按基金代码归组的 `funds`（`status`、`fund_name`、`report_end`、`published_at`、`available_at`、`availability_assumption`、`weight_basis`、`identified_weight`、`items`、`reason`）；按截止日筛掉未公开/研究日后修订版本，只展开一层；披露文件缺失或违规返回 503 `DATA_UNAVAILABLE` 等错误码 |
 | GET | `/api/market/regime` | 大盘量化回放（`as_of` 必填）；返回趋势/波动档位/20 日年化波动/未来 5 日高波动概率/`direction_10d`/快照来源等 |
 | GET | `/api/market/regime/history` | 指定截止日与窗口的历史序列，供 `/quant` 页面绘图与悬停查看 |
+| GET | `/api/tracking/{case_id}/overview` | 近期追踪总览：近 14 自然日资讯时间线（一级/线索/六通道/等级统计）、行情快照、基准逻辑、采集与简报状态、最新简报；默认对过期资讯自动后台补抓 |
+| POST | `/api/tracking/{case_id}/collect` | 触发一次 skills4.0 六通道采集（后台线程；`force` 是否忽略新鲜度；`sync=true` 可同步返回结果） |
+| POST | `/api/tracking/{case_id}/briefs` | 生成近期简报（后台线程：骨架 → 模型补判断 → R01—R10 门禁，可自动修复一轮；`sync=true` 可同步） |
+| GET | `/api/tracking/{case_id}/briefs`、`/api/tracking/{case_id}/briefs/{brief_id}` | 简报历史索引与单篇详情（markdown、门禁逐条、是否草稿） |
 
 ## 7. 已知缺口与限制
 
@@ -287,6 +304,8 @@ npm run build      # Next.js 生产构建
 10. **只读追问为轻量检索式回答**：按已准入证据做中文切分匹配并附引用，不调用模型做长文推理。
 11. **综合分析的定位与边界**：`verify` 带 `reference_report` 时强制与研报同公司、同截止时刻，本质是「同截止日复核」；判断“判断变没变”请用近期追踪（refresh，可更新截止日/新增材料）。综合判断与时机评估由 `pipeline._apply_reference_verify_context()` 基于本次复核统计与冻结的沪深300状态按规则合成，不是模型自由撰写；指数状态只影响波动环境与节奏判断，不改写公司事实、不预测个股涨跌、不构成买卖建议；该规则尚未经回测验证有效性。页面「原研报观点摘录 · 研报时点（脚本生成）」为模板摘录，不是新生成的观点。
 12. **个股量化研究仍缺位**：`quant.py` 仅提供 `QuantPort` 契约与 `DisabledQuant`；架构里「03 评估投资时机」的个股量化一半尚未实现（目前可用的量化只有沪深300大盘回放/方向参考与 `/api/portfolio/*` 单股、账户历史模拟）。
+13. **近期追踪的数据源与门禁边界**：采集只走东财公开接口（公告、业绩预告、日线、全站搜索、财经栏目、7×24 快讯），未接交易所逐笔实时行情——「盘中异动」由日线派生（最新交易日日线/本地缓存兜底），不是实时逐笔监控；接口限流或改版时脚本回退本地缓存并记录 `fetch_error`，缺失通道不编造。R06 要求 6 个通道里至少 4 类有记录，安静期个股可能只有行业 + 政策 2 类，门禁会保留 FAIL 作为草稿并在正文声明缺失通道；这不是内容错误，界面会点名原因。简报判断依赖 DeepSeek（无密钥时只能看时间线）。
+14. **近期追踪的行业关键词为启发式**：默认从基准正文命中常见产品词并加公司名/代码，可能召回泛行业新闻（多为 L4 线索，不进正文结论）；可在 `data/tracking/_overrides/<TICKER>.yaml` 写 `industry/boards/peers/industry_keywords/policy_keywords/rating/target_price/watchlist/logic` 精调。基准没有评级/目标价/年度预测点值时简报会如实写「基准未提供」，不编数字。
 
 ## 8. 真实模型联调记录（deepseek-flash）
 
@@ -313,3 +332,12 @@ npm run build      # Next.js 生产构建
 - 门禁执行：正式导出先生成待检 docx，再以子进程运行 `validate_report.py <docx> --registry … --sources … --json gate_report.json --min-figs 5|6`；BLOCKER 按规则编号归并为 `reasons`，完整结果写回快照 `audit_status` / `audit_details`；台账、门禁报告、图表、三表模型与待检 docx 落盘 `data/exports/<case>/<version>-gate/`。
 - 真实公司 CASE-005 V1 实测（接入图表与模型后）：BLOCKER 12 项 / WARN 8 项，`audit_status=blocked`；B26/B27（图表数量、图型、章节分布）、B14（表题）、B28（三表模型留痕）已清零，B28 转为 WARN（`tool=manual` 须人工复核、`prompt_ref` 未填）。剩余阻断为 B01/B25（工作底稿用 `[E#]` 而非 `[S#]` 溯源）、B11（缺核心观点/风险提示/目录等 6 项）、B12/B13（缺盈利预测点值表与可比公司估值表）、B16（缺口文本含占位词）、B17（3 个正文段超 250 字）。
 - 尚未接入：ch0–ch5 正式报告文档生成与 `[S#]` 溯源渲染（书签/超链接）、盈利预测点值表与可比公司估值表；ShortcutXL CLI 的 `run` 路径需要用户执行 `shortcut login` 登录账号后使用（当前自动流水线为 `tool=manual`）。
+
+## 10. 近期追踪接入记录（skills2.5 / 3.0 / 4.0）
+
+- 来源：用户提供的 `skills打包.zip` 解压到 `skills2.5/`、`skills3.0/`、`skills4.0/`（文件原样保留）。工作台调用 `skills4.0/scripts/recent_track.py` 的 `fetch / brief / validate`，只新增配置生成、线程编排、DeepSeek 补判断与结果留存，不改 skill 源文件。
+- 真实端到端实测（2026-12-25，CASE-001 金发科技 600143 / 基准 V2，2026-12-24 截止）：
+  - 采集：`fetch --days 14`（2026-12-11 → 2026-12-25），新增 48 条并落盘 `skills4.0/data/600143.SH/news.jsonl`——政策 36（L2 15 / L4 21）、行业 12（L4 线索）；本期公告、业绩预告、盘中异动、大盘 0 条（安静期，脚本行情接口限流时回退本地缓存），并生成 `snapshot.json`（2026-12-24 收 12.09 元、+2.54%、市值 322.34 亿）。
+  - 简报：窗口 2026-12-11—2026-12-24（10 交易日），骨架准入事件 5 条（政策 L2）；DeepSeek 补判断耗时约 1 分钟，门禁 R01—R10 实测 **9 PASS / 1 FAIL**——仅 R06 通道覆盖（2/6，安静期，正文已声明缺失通道），可修复门禁 R07 逻辑复核经模板约束与格式归一后通过（L1 收入=中性、L2 现金流=中性、L3 毛利率=中性），正文 1133 字、超长段 0、〔待判〕 0。产物留存 `data/tracking/CASE-001/briefs/`。
+  - 页面浏览器实测：`/new/refresh?case_id=CASE-001` 左栏档案、48 条时间线（时间戳/通道/等级/原文链接）、频道统计、门禁徽章、简报渲染（事件 / 投资要点▌ / 基本数据 / 盈利预测与估值 / 相关研究 / 信息来源）均正常，控制台无报错。
+  - 自动监控：`/api/health` 的 `tracking` 暴露 `auto/interval_minutes/last_run/fetched/errors`；打开页面超过 10 分钟未抓取会后台补抓并轮询刷新。

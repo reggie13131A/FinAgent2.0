@@ -25,6 +25,7 @@ from .domain.schemas import Snapshot
 from .graph import execute_run
 from .investment_view import compose
 from .task_retry import execute_retry, prepare_retry, retry_info
+from . import tracking
 from .disclosures import load_disclosures
 from .pipeline import Runtime
 from .portfolio import returns_matrix
@@ -120,6 +121,39 @@ def create_app(
             return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
         return {"ok": True, "day": summary.get("day"), "trend": summary.get("trend")}
 
+    # 近期追踪：对已建档的真实 A 股定期采集资讯（skills4.0 六通道），默认每 30 分钟一轮
+    tracking_state: dict[str, Any] = {
+        "auto": tracking.MONITOR_INTERVAL_MINUTES > 0,
+        "interval_minutes": tracking.MONITOR_INTERVAL_MINUTES,
+        "last_run": None,
+        "last_ok": None,
+        "targets": 0,
+        "fetched": [],
+        "errors": [],
+        "window_days": tracking.DEFAULT_FEED_DAYS,
+        "skill_ready": (tracking.SKILLS4_DIR / "SKILL.md").exists(),
+    }
+
+    async def _tracking_monitor_loop() -> None:
+        await asyncio.sleep(20)
+        while True:
+            try:
+                summary = await asyncio.to_thread(tracking.monitor_sweep, store, settings)
+                tracking_state.update(
+                    last_run=summary.get("at"),
+                    last_ok=True,
+                    targets=summary.get("targets", 0),
+                    fetched=summary.get("fetched", []),
+                    errors=summary.get("errors", []),
+                )
+            except Exception as exc:  # noqa: BLE001 - 定时任务不得因单次失败中断
+                tracking_state.update(
+                    last_run=datetime.now(CST).isoformat(timespec="seconds"),
+                    last_ok=False,
+                    errors=[f"{type(exc).__name__}: {exc}"],
+                )
+            await asyncio.sleep(max(60, tracking.MONITOR_INTERVAL_MINUTES * 60))
+
     async def _market_daily_loop() -> None:
         while True:
             now = datetime.now(CST)
@@ -142,9 +176,12 @@ def create_app(
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         task = asyncio.create_task(_market_daily_loop()) if settings.market_auto_update else None
+        track_task = asyncio.create_task(_tracking_monitor_loop()) if tracking.MONITOR_INTERVAL_MINUTES > 0 else None
         yield
         if task is not None:
             task.cancel()
+        if track_task is not None:
+            track_task.cancel()
         executor.shutdown(wait=False, cancel_futures=False)
 
     app = FastAPI(title="投研工作台 V2", version="2.0.0", lifespan=lifespan)
@@ -169,6 +206,7 @@ def create_app(
             "llm": llm_status(settings),
             "search": {"enabled": settings.search_enabled, "provider": "bocha"},
             "market_update": market_update_state,
+            "tracking": tracking_state,
             "use_cases": {k: {"name": v.name, "description": v.description, "deliverable": v.deliverable} for k, v in USE_CASES.items()},
             "skills": list_cards(),
             "demo_companies": runtime.fixtures.get("companies", {}),
@@ -449,6 +487,12 @@ def create_app(
         if deleted is None:
             raise HTTPException(status_code=404, detail="档案不存在")
         _purge_checkpoints(settings.checkpoint_path, deleted.pop("run_ids", []))
+        try:
+            import shutil
+
+            shutil.rmtree(tracking.case_dir(settings, case_id), ignore_errors=True)
+        except Exception:  # noqa: BLE001 - 追踪目录清理失败不影响删除结果
+            pass
         return {"ok": True, "case_id": case_id, "deleted": deleted}
 
     def _snapshot_or_404(case_id: str, version_id: str) -> Snapshot:
@@ -776,5 +820,87 @@ def create_app(
             content = {"code": exc.code, "message": exc.message}
             content.update(exc.extra)
             return JSONResponse(status_code=exc.status_code, content=content)
+
+    # ---------------------------------------------------------------- tracking
+    def _tracking_snapshot(case_id: str, version_id: str | None = None) -> Snapshot:
+        case = store.get_case(case_id)
+        if case is None:
+            raise HTTPException(status_code=404, detail="档案不存在")
+        vid = version_id or case.get("current_version_id")
+        if not vid:
+            raise HTTPException(status_code=409, detail="该档案还没有可用版本，无法近期追踪")
+        snap = store.get_snapshot(case_id, vid)
+        if snap is None:
+            raise HTTPException(status_code=404, detail=f"版本 {vid} 不存在")
+        return snap
+
+    def _tracking_error(exc: tracking.TrackingError) -> JSONResponse:
+        return JSONResponse(status_code=exc.status_code, content={"code": exc.code, "message": exc.message})
+
+    @app.get("/api/tracking/{case_id}/overview")
+    def tracking_overview(
+        case_id: str,
+        version: str | None = None,
+        days: int = Query(default=tracking.DEFAULT_FEED_DAYS, ge=1, le=60),
+        auto: int = 1,
+    ) -> Any:
+        snap = _tracking_snapshot(case_id, version)
+        try:
+            return tracking.overview(settings, case_id, snap, days=days, auto=bool(auto))
+        except tracking.TrackingError as exc:
+            return _tracking_error(exc)
+
+    @app.post("/api/tracking/{case_id}/collect")
+    async def tracking_collect(case_id: str, request: Request) -> Any:
+        try:
+            payload = await request.json()
+            if not isinstance(payload, dict):
+                payload = {}
+        except Exception:
+            payload = {}
+        snap = _tracking_snapshot(case_id, payload.get("version"))
+        days = int(payload.get("days") or tracking.DEFAULT_FEED_DAYS)
+        try:
+            if payload.get("sync"):
+                status = await asyncio.to_thread(tracking.fetch_ticker, settings, case_id, snap, days)
+                return {"status": status.get("status"), "collect": status}
+            res = tracking.start_collect(settings, case_id, snap, days, force=bool(payload.get("force", True)))
+            return {"status": "running" if res.get("started") else ("fresh" if res.get("fresh") else "running"), **res}
+        except tracking.TrackingError as exc:
+            return _tracking_error(exc)
+
+    @app.post("/api/tracking/{case_id}/briefs")
+    async def tracking_create_brief(case_id: str, request: Request) -> Any:
+        try:
+            payload = await request.json()
+            if not isinstance(payload, dict):
+                payload = {}
+        except Exception:
+            payload = {}
+        snap = _tracking_snapshot(case_id, payload.get("version"))
+        days = int(payload.get("days") or tracking.DEFAULT_BRIEF_TRADING_DAYS)
+        try:
+            if payload.get("sync"):
+                record = await asyncio.to_thread(tracking.generate_brief, settings, case_id, snap, days)
+                return {"status": "ok", "brief": record}
+            res = tracking.start_brief(settings, case_id, snap, days)
+            return {"status": "running", **res}
+        except tracking.TrackingError as exc:
+            return _tracking_error(exc)
+
+    @app.get("/api/tracking/{case_id}/briefs")
+    def tracking_list_briefs(case_id: str) -> Any:
+        if store.get_case(case_id) is None:
+            raise HTTPException(status_code=404, detail="档案不存在")
+        return {"briefs": tracking.list_briefs(settings, case_id)}
+
+    @app.get("/api/tracking/{case_id}/briefs/{brief_id}")
+    def tracking_get_brief(case_id: str, brief_id: str) -> Any:
+        if store.get_case(case_id) is None:
+            raise HTTPException(status_code=404, detail="档案不存在")
+        rec = tracking.get_brief(settings, case_id, brief_id)
+        if rec is None:
+            raise HTTPException(status_code=404, detail="简报不存在")
+        return rec
 
     return app
