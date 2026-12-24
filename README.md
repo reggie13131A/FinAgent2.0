@@ -11,37 +11,42 @@
 │  ├─ app/
 │  │  ├─ main.py / api.py          # uvicorn 入口与全部 HTTP 接口（含 SSE）
 │  │  ├─ config.py                 # 环境变量配置（启动时读取项目根 .env）
-│  │  ├─ domain/                   # schemas、finance（Decimal 计算）、admission（准入）、review（审查规则）
+│  │  ├─ domain/                   # schemas、finance（Decimal 计算）、admission（准入）、review（审查）、metrics、quote_check
 │  │  ├─ quant.py                  # 量化端口契约（QuantRequest/QuantResult/Provenance），默认 DisabledQuant
-│  │  ├─ store.py                  # SQLite：业务表 + datasets/records/record_cache/fetch_log + 运行辅助表
+│  │  ├─ store.py                  # SQLite：业务表 + datasets/records/record_cache/fetch_log + 运行辅助表；支持级联删除档案
 │  │  ├─ data_layer.py             # DataRecord 标准记录、DataService、TTL 缓存与抓取留痕
 │  │  ├─ use_cases.py              # 三入口校验、任务目录、Brief 构建
 │  │  ├─ skills/                   # 方法卡（含 price_transmission 行业调价专用卡）
 │  │  ├─ research.py               # 工具箱（预算/超时/缓存）、DemoResearcher、DeepSeekResearcher、create_researcher
-│  │  ├─ pipeline.py               # 五节点：scope → collect → investigate → evaluate → commit
+│  │  ├─ pipeline.py               # 五节点：scope → collect → investigate → evaluate → commit（含综合判断与量化时机评估）
 │  │  ├─ graph.py                  # StateGraph、条件路由、SQLite 检查点（data/checkpoints.db）、execute_run
+│  │  ├─ investment_view.py        # 综合分析基准：原研报已核验事实 + 同期沪深300量化状态 → investment-view.v1
+│  │  ├─ regime.py / market_direction.py / market_snapshot.py / market_batch.py  # 大盘量化回放、10 日方向参考模型、快照批处理
 │  │  ├─ render.py                 # 引用/数值映射、块渲染、版本差异、Word 生成与回读校验
 │  │  ├─ skill24.py                # Skill 2.4 核心接入：快照 → registry.yaml / sources.yaml，正式交付真实门禁
 │  │  ├─ skill_charts.py           # 图表生成：调用 skill charts.py，从快照数据生成并嵌入 Word（B26/B27）
 │  │  ├─ skill_model.py            # 三表模型：五表联动工作簿 + 缓存值注入 + skill verify 复核（B28）
-│  │  ├─ portfolio.py              # 第四阶段 V0.2/V0.3：共同收益矩阵、精确尾部权重、持仓贡献与归因
-│  │  ├─ disclosures.py            # 第四阶段 V0.4：披露筛选（截止日可用、禁止回填、next_trading_day_open）、方案构造与一层精确穿透
-│  │  ├─ risk.py / position.py     # 第四阶段 V0.1：单股历史模拟风险与参考上限（保留接口）
-│  │  └─ adapters/                 # 材料解析、LLM、东财三表/巨潮公告（akshare）、腾讯行情与 DEMO 夹具
-│  ├─ tests/                       # 89 个测试（领域、数据层、研究员工厂、Skill 2.4、样本 A/B、T01–T14、第四阶段后端）
+│  │  ├─ portfolio.py / risk.py / position.py / disclosures.py  # 第四阶段：收益矩阵、尾部与归因、单股参考上限、披露穿透与方案比较
+│  │  ├─ task_retry.py             # 失败任务补跑（POST …/versions/{vid}/retry）
+│  │  └─ adapters/                 # 材料解析、LLM、东财三表/研报、巨潮公告题录与 PDF 正文（cninfo）、腾讯行情、博查检索、DEMO 夹具
+│  ├─ tests/                       # 167 个后端测试（领域、数据层、研究员工厂、Skill 2.4、样本 A/B、T01–T14、大盘量化、综合分析、仓位）
 │  ├─ requirements.txt / requirements.lock
 │  └─ pytest.ini
 ├─ skills2.4/skills2.0/            # 用户提供的 Skill 2.4（yanbao-writer v2.4）：SKILL.md、references、scripts
 ├─ web/                            # Next.js 15 App Router 工作台（采用用户改写的 web2.0 界面）
-│  ├─ app/                         # 首页、三入口、/portfolio、/runs/[runId]、/cases/[caseId]
+│  ├─ app/                         # 首页、基本面分析 /new/coverage、综合分析 /analysis、近期追踪 /new/refresh、
+│  │  │                            # 量化分析 /quant、仓位方案 /portfolio、运行进度 /runs/[runId]、
+│  │  │                            # 研究档案 /cases/[caseId]、纯享阅读 /cases/[caseId]/read
 │  │  │                            # 另有 /workspace（=研报产出）、/about、/privacy、/profile、/settings、/contact/*
-│  │  ├─ globals.css / studio.css / sidebar.css / portfolio.css / about.css   # 统一深浅主题、向导、侧栏与仓位方案样式
+│  │  ├─ globals.css / studio.css / sidebar.css / portfolio.css / about.css
+│  │  │  ├─ quant/quant.css / analysis/analysis.css / cases/[caseId]/read/reader.css   # 量化、综合分析与阅读模式样式
 │  │  ├─ components/nav.js         # 顶栏导航、悬停面板、深浅主题切换（localStorage 持久化 + 防闪烁脚本）
 │  │  ├─ components/sidebar.js     # 可折叠图标侧栏（分析导航 / 用户 / 设置）
 │  │  ├─ components/progress.js    # 研报产出五步向导条（rail + 大标题）
 │  │  ├─ components/ui.js          # 状态标签、区块卡、图表、证据抽屉、计算抽屉
-│  │  ├─ components/Portfolio*.js / AccountPortfolio.js / PlanCompare.js  # 单股、账户、穿透与方案比较
-│  │  └─ lib/api.js + portfolioMath.js  # API/SSE 与 BigInt 有理数组合计算引擎
+│  │  ├─ components/RetryTasks.js  # 失败任务补跑入口
+│  │  ├─ components/Portfolio*.js / AccountPortfolio.js / PlanCompare.js / PortfolioHistogram.js  # 单股、账户、图表、穿透与方案比较
+│  │  └─ lib/api.js + portfolioMath.js + portfolioDraft.js + direction.mjs  # API/SSE、BigInt 组合引擎、仓位草稿、方向模型展示
 ├─ fixtures/demo_materials.json    # DEMO 虚构材料（甲公司 DEMO01、乙公司 DEMO02）
 ├─ fixtures/fund_disclosures.json  # 演示基金披露（模拟）：两个报告期、研究日后修订版、行业映射（非真实披露）
 ├─ .env.example
@@ -87,7 +92,12 @@ shortcut login        # 需用户在本机浏览器完成 Shortcut 账号登录�
 | `MODEL_CONFIG_ID` | `deepseek-flash` | 写入真实公司快照，便于追溯模型配置（DEMO 快照固定为 `offline-demo`） |
 | `DATA_DIR` | 项目根 `data/` | SQLite、检查点、上传材料与导出物所在目录 |
 | `DATA_CACHE_TTL_HOURS` | `12` | 财务三表与公告题录的 SQLite 缓存时长；同一 run 内相同工具参数直接复用结果 |
-| `MARKET_SNAPSHOT_PATH` | `backend/vendor/market_regime/snapshot/market_v3.csv` | 大盘量化（沪深300）历史回放快照；默认使用随交付包 vendor 的冻结快照 |
+| `BOCHA_API_KEY` | 空 | 博查网页检索密钥（只读线索，不作为事实证据引用）；未配置时研究员只用已准入材料；`/api/health` 的 `search` 字段反映状态 |
+| `BOCHA_ENDPOINT` | `https://api.bochaai.com/v1/web-search` | 博查检索接口地址 |
+| `MARKET_SNAPSHOT_PATH` | `data/market/market_v3.csv` | 大盘量化（沪深300）运行时快照（批处理产物）；缺失时回落到冻结基线 |
+| `MARKET_BASELINE_SNAPSHOT` | `backend/vendor/market_regime/snapshot/market_v3.csv` | 随交付包 vendor 的冻结基线快照 |
+| `MARKET_CACHE_DIR` | `data/market` | 沪深300 行情与交易日历缓存目录 |
+| `MARKET_AUTO_UPDATE` / `MARKET_UPDATE_HOUR` / `MARKET_UPDATE_MINUTE` | `1` / `18` / `5` | 后端进程内每日自动更新大盘快照（周末跳过），状态见 `/api/health` 的 `market_update`；应用关闭时不会更新，可改挂系统计划任务执行 `python -m app.market_batch` |
 | `BUDGET_*` | standard 12/16、deep 24/32 | 模型调用与检索调用上限 |
 | `MAX_CONCURRENCY` | `3` | 巨潮 PDF 下载并发数（1 至 5），研究后台线程池固定 2 个工作线程 |
 
@@ -100,8 +110,10 @@ shortcut login        # 需用户在本机浏览器完成 Shortcut 账号登录�
 - `backend/vendor/market_regime/` — 只读回放模块 + 冻结基线快照 `snapshot/market_v3.csv`（2016-01-04 → 2026-12-22）
 - `backend/vendor/market_engine/` — 收盘后批处理引擎（HMM 按年重拟合、逻辑回归按月重训）+ 交付夹具
 - `backend/app/regime.py` — 适配层：进程内单次加载、时间口径统一、诊断限制透出、快照热重载
+- `backend/app/market_direction.py` — 10 日方向参考模型（比较 T+11 与 T+1 收盘价），只输出 `direction_10d`（概率、历史基准、`reference_only=true`），不用于推断个股涨跌
 - `backend/app/adapters/csi300.py` — 沪深300 行情与交易日历（akshare 主源 + 腾讯补位与交叉校验）
 - `backend/app/market_snapshot.py` / `market_batch.py` — 批处理与命令行入口
+- 后端 lifespan 内每日 18:05（`MARKET_AUTO_UPDATE` 可关闭）自动更新运行时快照，并写入 `/api/health` 的 `market_update`（`auto/at/last_run/last_ok/last_day/last_error`）；`/quant` 页面与 `/api/market/regime/history` 提供历史序列绘图
 
 ```bash
 # 1) 收盘后更新快照（北京时间 18 点后单实例执行；缺省取最近已收盘交易日）
@@ -123,7 +135,7 @@ akshare 失败时用「本地行情缓存 + 腾讯补齐缺失交易日」继续
 
 **快照两层**：运行时快照 `data/market/market_v3.csv`（批处理产物）优先，缺失时回落到随包冻结基线；`snapshot.snapshot_source` 标明 `runtime` / `baseline`，文件变化自动热重载，无需重启服务。
 
-返回要点：`status`（`ok` / `stale` / `no_data`）、`requested_as_of` 与 `actual_as_of`（非交易日会回退，调用方必须展示实际可用日）、`fallback_used`、`current_interpretation_allowed`、`trend` / `trend_days`、`risk_20d` / `risk_days`、`return20`、`volatility_20d_ann`、`hmm`、`high_volatility_5d`、`display_notice`、`snapshot`。
+返回要点：`status`（`ok` / `stale` / `no_data`）、`requested_as_of` 与 `actual_as_of`（非交易日会回退，调用方必须展示实际可用日）、`fallback_used`、`current_interpretation_allowed`、`trend` / `trend_days`、`risk_20d` / `risk_days`、`return20`、`volatility_20d_ann`、`hmm`、`high_volatility_5d`、`direction_10d`、`display_notice`、`snapshot`。
 
 约束：18 点前只用前一日及更早（18 点为运行约定，不代表数据源已发布）；`stale` 与 `no_data` 不得继续当期解读；`validation_status=diagnostic_only`，波动概率包含上涨与下跌，**不得展示为跌幅、下跌概率或个股结论**，也不进入证据准入链路。交付包未提供定时任务，需自行挂系统调度并加超时、告警与重试。
 
@@ -152,11 +164,11 @@ cd backend
 ./.venv/Scripts/python.exe -m pytest tests/ -q
 ```
 
-当前结果：`114 passed`。测试全部走真实 Store、真实五节点图与 FastAPI 应用（临时目录数据库），不依赖外部网络（大盘量化批处理测试用交付包自带夹具离线跑通）。
+当前结果：`167 passed`。测试全部走真实 Store、真实五节点图与 FastAPI 应用（临时目录数据库），不依赖外部网络（大盘量化批处理测试用交付包自带夹具离线跑通）。
 
 ```bash
 cd web
-npm test           # 11 项组合前端精确计算测试
+npm test           # 13 项前端测试（11 项组合精确计算 + 2 项方向模型 reference_only）
 npm run build      # Next.js 生产构建
 ```
 
@@ -173,7 +185,14 @@ npm run build      # Next.js 生产构建
 | `tests/test_portfolio.py` | 第四阶段 V0.1：精确离散尾部权重、窗口数/未来隔离/缺口对齐、参考上限与 `/api/portfolio/simulate` 错误码 |
 | `tests/test_portfolio_v2.py` | 第四阶段 V0.2/V0.3：规格 5.3 尾部与归因断言、共同收益矩阵、多标的缺价剔除与缺口统计、ETF 代码、`/api/portfolio/returns` 契约与错误码 |
 | `tests/test_disclosures.py` | 第四阶段 V0.4/V0.5 后端：披露截止日筛选与修订、公开日缺失/非法记录、一层穿透金额恒等式与行业未知、多基金逐只贡献、方案去重与超现金拒绝、`/api/portfolio/disclosures` 契约与错误码 |
+| `tests/test_investment_view.py` | 综合分析与大盘方向：`direction_10d` 截止日回退与 `reference_only`、原研报上下文冻结（`investment-view.v1`）、公司/截止日不匹配 422、定稿含「综合判断」与「量化与时机评估」且大盘进入时机评估 |
+| `tests/test_case_delete.py` | 档案删除：`DELETE /api/cases/{id}` 级联清理版本/运行/证据/来源/事件，404，运行中 409 |
+| `tests/test_market_auto.py` | 每日自动更新大盘快照：定时开关、写入运行时快照、记录 `market_update` 状态 |
+| `tests/test_quote_check.py` | 真实财务/公告等数据源的报价与字段一致性校验 |
+| `tests/test_websearch.py` | 博查检索适配：未配置密钥降级、只读线索不作为事实证据、错误处理 |
+| `tests/test_task_retry.py` | 失败任务补跑：`POST /api/cases/{id}/versions/{vid}/retry` 契约与状态恢复 |
 | `web/tests/portfolioMath.test.mjs` | 11 项前端测试：真实 A 股/ETF/DEMO 代码、金额校验、有理数舍入、参考上限、三档方案、直接与基金穿透合并、未知披露、CE 与预算内排序 |
+| `web/tests/direction.test.mjs` | 方向模型展示：只在同一实际截止日展示、`reference_only` 约束、缺失时不伪造方向 |
 
 ### 验收项对照
 
@@ -210,41 +229,53 @@ npm run build      # Next.js 生产构建
 - **三表模型（B28）**：`app/skill_model.py` 从销量、售价、单位变动成本、固定成本与 `price_change` 假设构建 Assumptions / PL / BS / CF / Checks 五表联动工作簿（预测单元格全部为公式，Python 复算值写入 xlsx 缓存值，Excel 打开会全量重算），再调用 `scripts/shortcut_model.py verify` 复核三条勾稽、公式占比与双向计息；通过后把 `model` 块写入 `registry.yaml`（`tool=manual`，B28 记 WARN 要求人工复核）。期初资产/负债/权益与税率、分红率、利率为显式假设并在 Checks 页留痕；缺利润表基础变量时不生成模型，B28 如实阻断。
 - **只读追问**：只在当前版本已准入证据上检索并附来源，不修改版本。
 - **量化端口**：`QuantPort` 协议 + `DisabledQuant` 默认实现；结果契约校验 `request_id / hypothesis_id / input_revision`，非 `ok` 必须带原因且结果为空，`ok` 必须带 provenance、非空结果与显式 estimate。
+- **综合分析（`/analysis`，verify + 原研报基准）**：
+  - 只能针对已有档案发起，公司、截止时刻必须与原研报一致（不同则 422）；提交时后端用 `investment_view.compose()` 从原研报冻结 `investment-view.v1`（已验证事实摘录、原判断立场、同期沪深300量化状态、下次核验事件与边界声明），写入该次运行的 `run_scratch`。
+  - 任务集为 `T-FACTS / T-THESIS / T-COUNTER / T-SCENARIO / T-RISK`；给模型的提示附原研报线索与同期市场背景，并强制：公司事实必须重新定位本次准入证据、禁止沿用旧证据编号；大盘只用于提出风险核查问题与说明短期波动环境，不得作为公司证据、不得用指数概率推断个股方向或改变盈利假设。
+  - 定稿由 `pipeline._apply_reference_verify_context()` 合成：`BLK-ANSWER` 改为「综合判断」，分 ① 基本面复核（准入证据数、核验通过论断数、缺口数/影响结论数、审查阻断、3 条关键已核验事实带引用）② 市场与量化环境（沪深300 趋势、20 日年化波动、波动档位、未来 5 日高波动概率、10 日上涨概率对比历史基准）③ 时机评估（规则合成：基本面完整度 × 市场波动档位 + 下次核验事件 → 是否具备出手条件与仓位节奏，明确「只判断波动环境，不证明或推翻公司披露、不预测个股涨跌」）；`BLK-MARKET-CONTEXT`（note，标题「量化与时机评估」）保留冻结的 `investment_view` 供追溯。
+  - 页面上的「原研报观点摘录 · 研报时点（脚本生成）」由 `compose()` 模板摘录，不是模型生成的新观点；默认问题文本也会把原研报结论摘录带入观点框，可自行改写。
+- **纯享阅读模式与档案管理**：`/cases/[caseId]/read` 全屏单节渲染（顶栏返回、进度条、章节 chips、上一节/下一节），一次只渲染当前一节；首页对尚无版本的档案不再显示「阅读」，改为运行状态 +「查看运行进度」；`DELETE /api/cases/{case_id}` 在事务内清理该档案的 run_scratch/usage_log/checkpoints/快照/运行/证据/来源/事件（运行中 409，不存在 404）；案例页头部提供「算仓位」按钮，把股票代码、名称、截止日与版本带入 `/portfolio`。
 - **仓位与账户风险模拟（第四阶段 V0.1 → V0.2 → V0.3）**：
   - **V0.1（保留）**：`risk.py` + `position.py` + `POST /api/portfolio/simulate` 保留单股参考上限与 ES95/VaR95 旧接口，旧测试继续通过；行情来自 `adapters/market.py`（腾讯财经公开前复权日线，支持 A 股与场内 ETF；DEMO 使用本地夹具 `fixtures/demo_market_dates.json` + 确定性合成价格，生产环境 `APP_ENV=production` 拒绝 DEMO）。
   - **共同收益矩阵**：`POST /api/portfolio/returns` 按上海交易日历取最近 1,260 个已收盘交易日，先建日历再放价格，行与行对应同一对起止日期；任一证券在窗口中缺价时只剔除受影响的整行，逐证券记录 `missing_by_symbol` 与 `dropped_count`，共同窗口不足 500 返回 422 `INSUFFICIENT_HISTORY` 并附实际行数、最低要求与缺口统计。
-  - **V0.2 单股损益分布**：`web/lib/portfolioMath.js` 用 BigInt 定点数与有理数精确复算：期末盈亏直方图（20 组等宽、全相等一组、次数合计必须为 N）、赚钱/持平/亏钱次数与亏损均值、两个互不影响的选择项（亏损线可选 5%/10%/20%/30% 或自定义整数元；展示最差 30%/20%/10%/5%，详情列出 ES70/ES80/ES90/ES95）。参考上限固定按 ES95 计算，不受展示范围影响；ES≤0 时禁用参考上限并解释；投入为零显示「尚未模拟投入」；阈值超过本金直接解释；截图与界面均标注「模拟数据」。
-  - **V0.3 账户对比**：把现有持仓（A 股/场内 ETF，代码 + 市值，名称自动带出，重复代码合并）与买入前可用现金放进同一批历史窗口，给出买入前后资产表与三行风险对比（亏损频率按百分点相减、最差 5% 平均亏损、样本最大亏损）；买入金额滑块本地重算、拖到 0 两列完全一致、现金同步减少；下方按账户最差 5% 时段的精确尾部权重分解各持仓贡献（CES），赚钱的持仓显示「平均抵消损失」，可展开最差时段起止日期、各资产盈亏与账户合计复算，并校验权重合计、贡献合计与未舍入分解。单股亏损预算留在单股页，不参与组合判断。
+  - **V0.2 单股损益分布**：`web/lib/portfolioMath.js` 用 BigInt 定点数与有理数精确复算：期末盈亏直方图（20 组等宽、全相等一组、次数合计必须为 N）、赚钱/持平/亏钱次数与亏损均值、最差范围选择（展示最差 30%/20%/10%/5%，详情列出 ES70/ES80/ES90/ES95，独立强调卡片位于情景测算下方）。参考上限固定按 ES95 计算，不受展示范围影响；ES≤0 时禁用参考上限并解释；投入为零显示「尚未模拟投入」；界面标注模拟数据与口径说明。原「亏到什么程度你会在意」亏损线卡及直方图参考线已移除（简化交互）。
+  - **V0.3 账户对比**：把现有持仓（A 股/场内 ETF，填「持有多少股」，按 `/api/portfolio/returns` 返回的 `last_close` —— 有效截止日最近的前复权收盘价 —— 折算市值并四舍五入到元；历史日期使用前复权价，与当日实际市价可能有偏差；名称自动带出，重复代码合并）与买入前可用现金放进同一批历史窗口。结果卡片上下堆叠：先「账户里有什么」，再「买入前后，你最关心的三个数」，每项写明口径（亏损线 = 账户总资产 × 所选比例或自定义金额；最差 5% 时段平均亏损；历史样本最大一次亏损）。买入金额滑块本地重算、拖到 0 两列完全一致、现金同步减少；下方按账户最差 5% 时段的精确尾部权重分解各持仓贡献（CES），赚钱的持仓显示「平均抵消损失」，可展开最差时段起止日期、各资产盈亏与账户合计复算，并校验权重合计、贡献合计与未舍入分解，附「这些数是怎么算出来的？」分点说明。单股亏损预算留在单股页，不参与组合判断。
+  - **输入持久化与页面体验**：单股/账户模式的输入、持仓、期限、亏损线与子标签保存在 sessionStorage（`finagent-portfolio-draft`），切页或刷新后恢复；单股结果第 4 张为独立强调的「你想看最差的多少段行情？」卡片（不再保留旧「亏到什么程度你会在意」亏损线与分布图参考线）；方案比较改为白话口径，计算逻辑不变；持仓重叠在演示披露数据下明确提示真实基金披露尚未接入、真实 ETF 按「未识别」处理；案例页「算仓位」按钮可把标的与截止日带入。
   - 前端均采用模式下输入变化本地重算、代码集合/截止日/持有期变化重新取数，请求序号防止旧响应覆盖新结果；滑块与选择项调整不发网络请求。
   - **V0.4 持仓重叠（基金一层穿透）**：组合页子标签「持仓重叠」独立于历史行情请求。`POST /api/portfolio/disclosures` 只返回研究截止时刻已公开的披露：报告期结束日与公开可用时间都不得晚于截止时间；只有公开日期没有时分时按下一交易日 09:30 开盘后可用处理并标注 `next_trading_day_open`；同报告期取截止时已公开的最新修订；公开日缺失不使用，严禁回填。基金按净资产权重、非负有限、识别股票合计 ≤1 校验；只展开一层，非股票/衍生品/现金等进入未识别且不分摊。前端用有理数精确计算：同一套方案 `S = unique{0, floor(x/2), x}`；`I_j = Σ f_i A_ij`，`E_j = d_j + I_j`，`U = Σ f_i (1 - Σ_j A_ij)`，并校验两条金额恒等式。展示三方案下的股票直接/间接/合计与占账户比例、行业已识别比例（含个股行业或行业未知）、基金未识别、账户现金；点击间接金额弹出多基金逐只贡献（基金名称、市值、权重、报告期、公开日期、来源）；无披露显示「间接持仓未知」而不是 0，基金不可用时金额全记未识别，历史 ES 与方案比较继续工作；区分「基金可识别比例（无基金时显示不适用）」与「已确认股票占账户」；未识别余额明确提示「已识别 X 元，另有 Y 元未穿透」。
   - **V0.5 方案比较（不买 / 买一半 / 买全部）**：复用同一共同收益矩阵与精确尾部权重。`L^(s) = -Ra^(s)`、`V_k = W - L_k`、`z_k = V_k / W`；CRRA 效用（γ=1 为对数，γ≠1 为幂效用）先逐行算效用再等权平均并反解为确定性等价财富 CE（仅浮点用于对数/幂，其余精确）；只在所有期末财富为正且有限时计算，否则该方案 CE 不适用但保留历史风险；校验最小财富 ≤ CE ≤ 平均财富、相同行 CE 等于该金额、CE1 ≥ CE3 ≥ CE6（允许 0.01 元误差）。账户损失预算可留空或填 0 到 W 的整元（空与 0 不同）；可行性按 `ES95 ≤ B`，严格按 S5 顺序：预算为空或未选 γ 仅并排展示；无可行方案提示不买方案也超标的差额；仅一个可行方案标「唯一满足预算的金额」；可行方案缺 CE 提示比较不完整；否则标记预算内 CE 最高者，与最高值相差不足 0.01 元并列。界面只用「本次比较中预算内等价财富最高」，不标「最佳仓位」；预算余量、差值均用未舍入原值计算后再按分展示；改金额/γ/预算/展示尾部只在本机重算，不发网络请求。
-  - **web2.0 接入（当前界面）**：新增独立 `/portfolio` 页面与侧栏「仓位方案」，研究档案 `/cases/[caseId]` 增加同名标签并自动带入公司、代码、截止时间与版本；单股、已有持仓、方案比较和持仓穿透复用上述精确引擎。所有新增样式使用当前设计变量，深浅主题一致。当前验收：11 项前端测试、89 项后端测试、生产构建通过；浏览器实测单股 100,000 元现金/3,000 元亏损预算得到 15,000 元参考上限与 1,240 段分布，已有 DEMO02 持仓 20,000 元可完成前后对比、三档方案与穿透，CASE-013 标签联动及原报告返回均正常，控制台无错误。
-  - **V0.4/V0.5 验收记录**：后端 `tests/test_disclosures.py` 9 项与全量 `78 passed`；Node 精确引擎对照规格第 8 节样例（ES95 10,800/12,200/13,600，平均期末财富 100,810/101,265/101,720，CE 三档与差值 389.02 元，预算 0/10,000/12,200/13,000 的状态与优选）及 CE 边界用例通过；浏览器 E2E `verify_v45.mjs` 65/65 通过，覆盖 E01–E04、U01–U04（含同步打乱窗口顺序、展示尾部切换无网络）与 R01；原 V0.2/V0.3 回归 `verify_v2.mjs` 60/60 通过。R01 真实试算使用真实 ETF 510300（60,000 元）+ 股票 600176（买入 20,000 元），共同窗口 1,240 段、腾讯前复权行情；真实披露源尚未接入，界面如实把 510300 的 60,000 元列为基金未识别并展示演示说明，不伪造真实披露。证据与截图见 `.screenshots/v45-r01-evidence.json`、`.screenshots/v45-fixture-overlap.png`、`v45-fixture-plans.png`、`v45-real-overlap.png`、`v45-real-plans.png`。
+  - **web2.0 接入（当前界面）**：独立 `/portfolio` 页面与侧栏「仓位方案」，案例页头部「算仓位」按钮自动带入公司、代码、截止日与版本；单股、已有持仓、方案比较和持仓穿透复用上述精确引擎。所有新增样式使用当前设计变量，深浅主题一致。当前验收：13 项前端测试、167 项后端测试、生产构建通过；浏览器实测单股 100,000 元现金 / 3,000 元亏损预算、账户 600143 持有 1,000 股按 ¥12.09 折算 ¥12,090、方案比较与穿透、刷新后草稿恢复、案例页「算仓位」带入均正常，控制台无错误。
+  - **V0.4/V0.5 验收记录**：后端 `tests/test_disclosures.py` 9 项与当时全量 `78 passed`（当前全量 167 passed）；Node 精确引擎对照规格第 8 节样例（ES95 10,800/12,200/13,600，平均期末财富 100,810/101,265/101,720，CE 三档与差值 389.02 元，预算 0/10,000/12,200/13,000 的状态与优选）及 CE 边界用例通过；浏览器 E2E `verify_v45.mjs` 65/65 通过，覆盖 E01–E04、U01–U04（含同步打乱窗口顺序、展示尾部切换无网络）与 R01；原 V0.2/V0.3 回归 `verify_v2.mjs` 60/60 通过。R01 真实试算使用真实 ETF 510300（60,000 元）+ 股票 600176（买入 20,000 元），共同窗口 1,240 段、腾讯前复权行情；真实披露源尚未接入，界面如实把 510300 的 60,000 元列为基金未识别并展示演示说明，不伪造真实披露。证据与截图见 `.screenshots/v45-r01-evidence.json`、`.screenshots/v45-fixture-overlap.png`、`v45-fixture-plans.png`、`v45-real-overlap.png`、`v45-real-plans.png`。
 
 ### 主要 API
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/api/health` | 服务与模型配置状态、DEMO 公司与材料、Skill 2.4 门禁可用性 |
+| GET | `/api/health` | 服务与模型配置状态、检索（`search`）、大盘自动更新（`market_update`）、DEMO 公司与材料、Skill 2.4 门禁可用性 |
 | GET | `/api/skills` | 方法卡元数据 |
 | POST/GET | `/api/materials` | 上传并解析材料 / 列表 |
-| POST | `/api/runs` | 创建 verify/coverage/refresh 运行（202，支持 `Idempotency-Key`） |
+| POST | `/api/runs` | 创建 verify/coverage/refresh 运行（202，支持 `Idempotency-Key`；verify 可带 `reference_report` 冻结原研报基准，公司/截止时刻不匹配 422） |
 | GET | `/api/runs`、`/api/runs/{id}` | 运行列表与详情（状态、阶段、用量、错误） |
 | GET | `/api/runs/{id}/events` | SSE 事件流（`Last-Event-ID` 续看） |
 | GET | `/api/cases`、`/api/cases/{id}` | 档案列表与详情（版本列表、当前版本） |
+| DELETE | `/api/cases/{case_id}` | 删除档案并级联清理版本/运行/证据/来源/事件/检查点（运行中 409、不存在 404） |
 | GET | `/api/cases/{id}/versions/{vid}` | 版本渲染视图（块、卡片、章节、引用、数字、审查、缺口、量化等） |
+| GET | `/api/cases/{id}/versions/{vid}/investment-view` | 综合分析基准 `investment-view.v1`：原研报已核验事实、立场、同期沪深300量化状态（含 `direction_10d`）、下次核验与边界 |
+| POST | `/api/cases/{id}/versions/{vid}/retry` | 失败任务补跑（202） |
 | GET | `/api/cases/{id}/versions/{vid}/diff?against=` | 两版本差异 |
 | GET | `/api/evidence/{eid}?case_id=` | 证据原文与定位 |
 | POST | `/api/cases/{id}/versions/{vid}/export` | 导出（`delivery=worksheet` 返回 docx；`formal` 真实运行 Skill 2.4 门禁，未通过返回 409、`reasons`、`gate` 与 `warnings`） |
 | POST | `/api/cases/{id}/versions/{vid}/questions` | 只读追问 |
 | POST | `/api/portfolio/simulate` | V0.1 保留：单股参考上限（历史 ES95/VaR95；失败返回 `{code, message}`：422 `INVALID_INPUT` / `INSUFFICIENT_HISTORY` / `INVALID_RISK`、503 `DATA_UNAVAILABLE`） |
-| POST | `/api/portfolio/returns` | V0.2/V0.3 共同收益矩阵：入参 `symbols`、`as_of`、`horizon_days`；返回 `symbols`、`rows`（`start`/`end`/`returns` 十进制字符串）、`source`、`adjustment`、`effective_as_of`、`dropped_count`、`missing_by_symbol`、`names`；样本不足 422 附 `rows_available`/`min_required`/缺口统计 |
+| POST | `/api/portfolio/returns` | V0.2/V0.3 共同收益矩阵：入参 `symbols`、`as_of`、`horizon_days`；返回 `symbols`、`rows`（`start`/`end`/`returns` 十进制字符串）、`source`、`adjustment`、`effective_as_of`、`dropped_count`、`missing_by_symbol`、`names`、`last_close`（有效截止日最近的前复权收盘价，用于把持股数折算成市值）；样本不足 422 附 `rows_available`/`min_required`/缺口统计 |
 | POST | `/api/portfolio/disclosures` | V0.4 截止日可用披露：入参 `etf_codes`、`as_of`；返回截止时刻、`source`、`notice`、`industry_effective_date`、`industry_map` 与按基金代码归组的 `funds`（`status`、`fund_name`、`report_end`、`published_at`、`available_at`、`availability_assumption`、`weight_basis`、`identified_weight`、`items`、`reason`）；按截止日筛掉未公开/研究日后修订版本，只展开一层；披露文件缺失或违规返回 503 `DATA_UNAVAILABLE` 等错误码 |
+| GET | `/api/market/regime` | 大盘量化回放（`as_of` 必填）；返回趋势/波动档位/20 日年化波动/未来 5 日高波动概率/`direction_10d`/快照来源等 |
+| GET | `/api/market/regime/history` | 指定截止日与窗口的历史序列，供 `/quant` 页面绘图与悬停查看 |
 
 ## 7. 已知缺口与限制
 
-1. **DeepSeek 真实调用已用 `deepseek-flash` 联调，但覆盖面有限**：实测真实公司 verify（上传 CSV 材料）端到端通过，5 次模型调用产出与样本 B 一致的 250 万元 / 230 万元 / 20 万元 / 临界售价 10.3 元/件 / 临界涨幅 3% 及图表、风险、缺口与引用；真实模型输出偏冗长（单次 verify 约 30–46 条论断、20 余条缺口），复杂任务可能耗尽检索预算，且 coverage / refresh / 追问的真实模型路径尚未逐一实测。真实模型草稿经过程序归一化（额外键、枚举别名、假设值格式）与论断程序核验，未通过核验的论断会标记并触发 R-QUOTE-001，不会进入正文。无密钥环境仍可用假代理跑契约测试。
-2. **真实数据源的覆盖仍有限**：研报已自动接入东财三表与巨潮公告题录，真实公司可在不上传材料时取证；但东财三表属于聚合数据，未能解析的巨潮公告仅保留题录。卖方研报全文、宏观、行情估值和行业数据仍需补充。接口不可用时显式降级为缺口；`quant_requested=true` 在默认 `DisabledQuant` 下返回 `disabled` 及原因。第四阶段模拟仍仅接入腾讯财经公开前复权日线用于历史窗口收益，不与研报三表混用。
+1. **DeepSeek 真实调用已用 `deepseek-flash` 联调，但覆盖面有限**：实测真实公司 verify（上传 CSV 材料）端到端通过，5 次模型调用产出与样本 B 一致的 250 万元 / 230 万元 / 20 万元 / 临界售价 10.3 元/件 / 临界涨幅 3% 及图表、风险、缺口与引用；真实公司 coverage 已在 CASE-001（600143 金发科技）跑通 V1/V2，真实公司 reference verify（综合分析）已在 CASE-002 跑通 V1。但真实模型输出偏冗长（单次 verify 约 30–46 条论断、20 余条缺口），复杂任务可能耗尽检索预算，且 refresh / 追问的真实模型路径尚未逐一实测。真实模型草稿经过程序归一化（额外键、枚举别名、假设值格式）与论断程序核验，未通过核验的论断会标记并触发 R-QUOTE-001，不会进入正文。无密钥环境仍可用假代理跑契约测试。
+2. **真实数据源的覆盖仍有限**：研报已自动接入东财三表、巨潮公告题录与 PDF 正文、东财卖方研报题录、博查网页检索（只读线索，不得作为事实证据）；真实公司可在不上传材料时取证；但东财三表属于聚合数据，未能解析的巨潮公告仅保留题录。卖方研报仅取题录/评级/盈利预测，未解析 PDF 全文；宏观、行情估值和行业数据仍需补充（研报中涉及的行业口径常因此缺口）。接口不可用时显式降级为缺口；`quant_requested=true` 在默认 `DisabledQuant` 下返回 `disabled` 及原因。第四阶段模拟仍仅接入腾讯财经公开前复权日线用于历史窗口收益，不与研报三表混用。
 2.1 **基金真实公开披露源尚未接入（V0.4 缺口）**：当前 `backend/app/disclosures.py` 读取本地演示披露 `fixtures/fund_disclosures.json`（报告期 2026-06-30 / 2026-09-30、2026-12-20 修订版、演示行业映射），并在响应与界面明确标注「演示披露（模拟）」。因此真实 ETF（如 510300）在 R01 试算中 `status=unknown`，其市值按「基金未识别」处理、间接持仓显示「间接持仓未知」，行业映射对真实股票 600176 也未知。真实公开披露源与真实行业映射尚未验收，接入前不得把演示权重当真实基金持仓；V0.4 的计算、截止日筛选、穿透恒等式与失败降级均已用演示数据和规格样例验证。
 3. **正式交付：图表与三表模型已解决，仍被正式报告要件阻断**：正式导出真实运行 `validate_report.py`（B1–B28）。当前 CASE-005 V1 实测 **BLOCKER 12 项 / WARN 8 项**：B26/B27（图表数量、图型与章节分布）、B14（表题）、B28（三表模型留痕）已清零，B28 转为 WARN（`tool=manual`，须交付说明写明原因并双人复核；`prompt_ref` 未填）。剩余 BLOCKER 均为“工作底稿不是正式报告”造成：B01/B25（正文用 `[E#]` 而非 `[S#]` 溯源角标）、B11（缺核心观点/风险提示/目录等 6 项）、B12/B13（缺盈利预测点值表与可比公司估值对比表）、B16（缺口文本含“（待”占位）、B17（3 个正文段超过 250 字）。下一步需按 ch0–ch5 生成正式报告 docx、把引用改为 `[S#]` 溯源（书签/超链接）并补估值表。样本 A 缺销量/售价/成本等利润表输入，不生成三表模型，B28 对其如实阻断。
 4. **ShortcutXL 已安装但服务暂不可登录**：已通过 winget 升级 Node.js 到 26.15.1（ShortcutXL 要求 ≥22.12）并全局安装 `shortcutxl@0.5.4`，`shortcut_model.py check` 四项（node / shortcut / openpyxl / Excel）均通过。但 Shortcut 官方 2026-12-14 安全事件公告说明服务自 12-04 下线后正在分阶段恢复（先企业客户，尚未给出所有套餐的恢复时间）；实测 `shortcut login` 返回 `Failed to initiate device code: 403`、`api.shortcut.ai` 返回 403，当前无法登录或使用云端 `run`。工作台不代持账号凭据，自动流水线使用 `tool=manual` 的可复核建模路径；待 Shortcut 恢复且用户在本机执行 `shortcut login` 后，可用 `shortcut_model.py plan/run/verify` 走 AI 建模并替换 registry.model。
@@ -254,6 +285,8 @@ npm run build      # Next.js 生产构建
 8. **DEMO 模式始终为确定性离线演示研究员**：不调用模型（即使配置了密钥），用于验证业务规则、计算与版本流转；快照固定标注 `offline-demo`，不能代表真实模型的研究质量。
 9. **并发与恢复**：后台执行为进程内线程池（默认 2 个工作线程），多实例部署需外置任务队列；服务重启后未完成运行标记为失败并保留事件，需用户重新发起（幂等键可避免重复提交）。
 10. **只读追问为轻量检索式回答**：按已准入证据做中文切分匹配并附引用，不调用模型做长文推理。
+11. **综合分析的定位与边界**：`verify` 带 `reference_report` 时强制与研报同公司、同截止时刻，本质是「同截止日复核」；判断“判断变没变”请用近期追踪（refresh，可更新截止日/新增材料）。综合判断与时机评估由 `pipeline._apply_reference_verify_context()` 基于本次复核统计与冻结的沪深300状态按规则合成，不是模型自由撰写；指数状态只影响波动环境与节奏判断，不改写公司事实、不预测个股涨跌、不构成买卖建议；该规则尚未经回测验证有效性。页面「原研报观点摘录 · 研报时点（脚本生成）」为模板摘录，不是新生成的观点。
+12. **个股量化研究仍缺位**：`quant.py` 仅提供 `QuantPort` 契约与 `DisabledQuant`；架构里「03 评估投资时机」的个股量化一半尚未实现（目前可用的量化只有沪深300大盘回放/方向参考与 `/api/portfolio/*` 单股、账户历史模拟）。
 
 ## 8. 真实模型联调记录（deepseek-flash）
 
