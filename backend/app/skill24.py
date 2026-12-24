@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from .domain.schemas import Evidence, Locator, Snapshot
+from .domain.metrics import dictionary, VERSION as METRIC_VERSION
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 SKILL_NAME = "yanbao-writer"
@@ -92,6 +93,8 @@ def _source_class(ev: Evidence, doc_type: str, simulated: bool) -> tuple[str, st
     if doc_type == "upload":
         return "用户上传材料", "L4"
     low = doc_type.lower()
+    if low == "announcement" and ev.locator.locator_type == "api_field":
+        return "公告题录", "L3"
     if "report" in low or "research" in low:
         return "券商研报", "L4"
     if "announcement" in low or "annual" in low or "公告" in doc_type:
@@ -177,6 +180,10 @@ def build_registry(snapshot: Snapshot, sources: dict[str, dict[str, Any]]) -> di
                 "source": src_key or (var.source_evidence_id or ""),
                 "level": level,
                 "value_type": var.value_type,
+                "period_type": var.period_type,
+                "currency": var.currency,
+                "consolidation": var.consolidation or "未注明",
+                "label": var.label,
                 "alias": [],
                 "chapters": [],
             }
@@ -228,6 +235,7 @@ def build_registry(snapshot: Snapshot, sources: dict[str, dict[str, Any]]) -> di
             "t0_data_cutoff": snapshot.as_of.strftime("%Y-%m-%d"),
             "report_date": snapshot.created_at.strftime("%Y-%m-%d"),
             "registry_version": snapshot.version_id,
+            "metric_dictionary_version": METRIC_VERSION,
             "question": snapshot.question,
             "mode": snapshot.mode,
             "rule_version": snapshot.rule_version,
@@ -235,6 +243,7 @@ def build_registry(snapshot: Snapshot, sources: dict[str, dict[str, Any]]) -> di
             "source_skill": f"{SKILL_NAME} {SKILL_VERSION}",
         },
         "vars": vars_block,
+        "segments": {}, "sotp": {}, "attribution": {},
     }
     return registry
 
@@ -253,6 +262,7 @@ def write_ledgers(
         sources = build_sources(snapshot)
     if registry is None:
         registry = build_registry(snapshot, sources)
+    (out / "metric_dictionary.yaml").write_text(yaml.safe_dump(dictionary(), allow_unicode=True, sort_keys=False), encoding="utf-8")
     reg_path = out / "registry.yaml"
     src_path = out / "sources.yaml"
     reg_path.write_text(yaml.safe_dump(registry, allow_unicode=True, sort_keys=False), encoding="utf-8")
@@ -351,6 +361,7 @@ def run_formal_gate(snapshot: Snapshot, docx_path: str | Path, out_dir: str | Pa
         proc = subprocess.run(
             cmd,
             cwd=str(validator_path().parent),
+            env={**os.environ, "PYTHONIOENCODING": "utf-8"},
             capture_output=True,
             text=True,
             encoding="utf-8",

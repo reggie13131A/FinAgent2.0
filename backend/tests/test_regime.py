@@ -152,3 +152,53 @@ def test_api_maps_snapshot_failure(tmp_path: Path) -> None:
     res = client.get("/api/market/regime", params={"as_of": "2026-12-22"})
     assert res.status_code == 503
     assert res.json()["code"] == "DATA_UNAVAILABLE"
+
+
+# ---------------------------------------------------------------------------
+# 历史分位
+# ---------------------------------------------------------------------------
+
+
+def test_history_percentiles_within_window(service: MarketRegimeService) -> None:
+    result = service.history("2026-12-22", 250)
+    assert result["status"] == "ok"
+    assert result["window"] == 250
+    assert len(result["points"]) == 250
+    assert result["points"][-1]["date"] == "2026-12-22"
+    assert result["to"] == "2026-12-22"
+    for key in ("volatility_pressure", "high_volatility_prob", "return20"):
+        assert 0.0 <= result["percentiles"][key] <= 1.0
+    latest = service.get("2026-12-22")
+    assert result["latest"]["volatility_20d_ann"] == pytest.approx(latest["volatility_20d_ann"])
+    assert result["reference"]["volatility_median"] <= result["reference"]["volatility_p80"]
+
+
+def test_history_window_is_clipped_to_available(service: MarketRegimeService) -> None:
+    result = service.history("2016-01-04", 250)
+    assert result["window"] == 1
+    assert result["from"] == "2016-01-04"
+
+
+def test_history_rejects_bad_window(service: MarketRegimeService) -> None:
+    with pytest.raises(RegimeInvalidInput):
+        service.history("2026-12-22", 5)
+    with pytest.raises(RegimeInvalidInput):
+        service.history("2026-12-22", 5000)
+
+
+def test_history_requires_as_of(service: MarketRegimeService) -> None:
+    with pytest.raises(RegimeInvalidInput):
+        service.history(None)
+
+
+def test_history_api_returns_series(tmp_path: Path) -> None:
+    client = _client(tmp_path, MarketRegimeService(SNAPSHOT))
+    res = client.get("/api/market/regime/history", params={"as_of": "2026-12-22", "window": 60})
+    assert res.status_code == 200
+    payload = res.json()
+    assert payload["window"] == 60
+    assert len(payload["points"]) == 60
+    assert payload["notice"]
+
+    bad = client.get("/api/market/regime/history", params={"as_of": "2026-12-22", "window": 3})
+    assert bad.status_code == 422

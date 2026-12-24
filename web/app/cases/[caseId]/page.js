@@ -1,16 +1,15 @@
 "use client";
 
+import RetryTasks from "../../../components/RetryTasks";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { api, downloadExport } from "../../../lib/api";
 import { BlockCard, CalcDrawer, ChartBars, EvidenceDrawer, ResearchStatusPill, StatusPill } from "../../../components/ui";
-import PortfolioPanel from "../../../components/PortfolioPanel";
 
 const TABS = [
   { id: "card", label: "验证卡" },
   { id: "report", label: "报告章节" },
-  { id: "portfolio", label: "仓位方案" },
   { id: "diff", label: "版本对比" },
   { id: "export", label: "导出与追问" },
   { id: "evidence", label: "证据索引" },
@@ -19,9 +18,9 @@ const TABS = [
 const ORDER = ["answer", "support", "counter", "unknown", "calc", "risk", "next_check", "note", "chapter", "summary"];
 
 const MODE_LABEL = {
-  verify: "观点验证",
-  coverage: "研报产出",
-  refresh: "更新判断",
+  verify: "综合分析",
+  coverage: "基本面分析",
+  refresh: "近期追踪",
 };
 
 export default function CasePage() {
@@ -64,7 +63,7 @@ export default function CasePage() {
     api(`/api/cases/${caseId}/versions/${versionId}`)
       .then((v) => {
         setView(v);
-        // 研报产出默认展示报告章节，观点验证默认展示验证卡
+        // 研报产出默认展示报告章节，综合分析默认展示验证卡
         setTab(v.mode === "coverage" && (v.chapters_view || []).length > 0 ? "report" : "card");
         const parent = v.parent_diff ? v.parent_version_id : (v.versions || []).filter((x) => x.version_id !== versionId).slice(-1)[0]?.version_id || "";
         setDiffAgainst(parent);
@@ -192,16 +191,7 @@ export default function CasePage() {
   }
   if (!view) return <div className="card muted">加载版本数据…</div>;
 
-  const isDemo = view.subject.market === "DEMO";
-  const offline = view.model_config_id === "offline-demo";
   const nonChapterBlocks = (view.blocks || []).filter((b) => b.kind !== "chapter");
-  const researchRisk = view.decision?.risk || (() => {
-    const notes = view.research_record?.exclusion_notes || [];
-    if (notes.some((text) => /盈利仍稳定|利润下滑后|盈利下滑后|盈利仍良好/.test(text))) return "stable";
-    if (notes.some((text) => /高波动/.test(text))) return "high";
-    if (notes.some((text) => /下滑|恶化|承压|转亏/.test(text))) return "pressure";
-    return null;
-  })();
 
   return (
     <div>
@@ -215,6 +205,20 @@ export default function CasePage() {
             <p className="main-sub" style={{ marginBottom: 10 }}>{view.question}</p>
           </div>
           <div className="row">
+            <Link
+              className="btn primary small"
+              href={`/cases/${caseId}/read?version=${versionId || ""}`}
+              title="打开纯享阅读模式"
+            >
+              阅读模式
+            </Link>
+            <Link
+              className="btn small"
+              href={`/portfolio?symbol=${encodeURIComponent(view.subject.ticker || "")}&name=${encodeURIComponent(view.subject.name || "")}&asOf=${encodeURIComponent(view.as_of || "")}&versionId=${versionId || ""}`}
+              title="带上这只股票和截止日，去做仓位测算"
+            >
+              算仓位
+            </Link>
             <span className="selected-pill">档案 {view.case_id}</span>
             <span className="selected-pill">截止 {view.as_of?.slice(0, 16).replace("T", " ")}</span>
             {view.is_current ? <span className="pill info">当前版本</span> : <span className="pill neutral">历史版本</span>}
@@ -239,12 +243,7 @@ export default function CasePage() {
         </div>
       </div>
 
-      {isDemo && (
-        <div className="alert warn">
-          DEMO 离线演示档案：全部材料均为虚构，仅用于验证业务规则与数值计算；{offline ? "当前未配置模型密钥，使用确定性离线演示研究员（不调用任何模型）。" : `模型配置：${view.model_config_id}。`}
-        </div>
-      )}
-
+      <RetryTasks view={view} />
       <div className="tabs">
         {TABS.map((t) => (
           <button key={t.id} className={`tab ${tab === t.id ? "active" : ""}`} onClick={() => setTab(t.id)}>
@@ -634,17 +633,6 @@ export default function CasePage() {
             )}
           </div>
         </div>
-      )}
-
-      {/* ------------------------------ 仓位方案 ------------------------------ */}
-      {tab === "portfolio" && (
-        <PortfolioPanel
-          symbol={view.subject.ticker}
-          name={view.subject.name}
-          asOf={view.as_of}
-          versionId={view.version_id}
-          researchRisk={researchRisk}
-        />
       )}
 
       {/* ------------------------------ 证据索引 ------------------------------ */}

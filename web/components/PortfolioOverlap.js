@@ -14,7 +14,7 @@ import {
 } from "../lib/portfolioMath";
 
 const SOURCE_LABEL = {
-  fixture: "演示披露（模拟数据，不是真实基金披露）",
+  fixture: "演示披露（模拟数据）",
   tencent: "公开披露",
 };
 
@@ -134,25 +134,25 @@ export default function PortfolioOverlap({
 
   let summaryText = "";
   if (candidateIsFund) {
-    summaryText = `这次买入的是一只基金，已按同一穿透方法处理它的新增市值；下面直接展示整个账户的敞口，不单独展示某只股票的专属提示。`;
+    summaryText = "这次买入的是基金，已按同样方法穿透；下面直接看整个账户的敞口。";
     if (current.unknownFundUnits > 0n) {
-      summaryText += `基金还有 ${formatMoneyRat(current.toYuan(current.unknownFundUnits))} 未识别，实际构成可能已变化。`;
+      summaryText += `另有 ${formatMoneyRat(current.toYuan(current.unknownFundUnits))} 基金未识别。`;
     }
   } else if (investYuan > 0) {
-    summaryText = `买入 ${formatYuanInt(current.amountYuan)} 元后，按可用披露估算，你对 ${candidateName} 的已识别持仓从 ${formatPercentRat(baselineStockPct)} 升至 ${formatPercentRat(currentStockPct)}。`;
+    summaryText = `买入 ¥${formatYuanInt(current.amountYuan)} 后，按可用披露估算，你持有 ${candidateName} 的比例从 ${formatPercentRat(baselineStockPct)} 升到 ${formatPercentRat(currentStockPct)}。`;
     if (current.unknownFundUnits > 0n) {
-      summaryText += `基金还有 ${formatMoneyRat(current.toYuan(current.unknownFundUnits))} 未识别，实际构成可能已变化。`;
+      summaryText += `另有 ${formatMoneyRat(current.toYuan(current.unknownFundUnits))} 基金未识别。`;
     }
     if (current.unknownDisclosureUnits > 0n) {
-      summaryText += `当前基金披露暂不可用，间接持仓未知，仅展示已确认的直接金额。`;
+      summaryText += "基金披露暂不可用，间接持仓按未知处理。";
     }
   } else {
-    summaryText = `当前是不买方案：按可用披露估算，你对 ${candidateName} 的已识别持仓为 ${formatPercentRat(currentStockPct)}。`;
+    summaryText = `当前是不买方案：按可用披露估算，你持有 ${candidateName} 的比例是 ${formatPercentRat(currentStockPct)}。`;
     if (current.unknownFundUnits > 0n) {
-      summaryText += `基金还有 ${formatMoneyRat(current.toYuan(current.unknownFundUnits))} 未识别，实际构成可能已变化。`;
+      summaryText += `另有 ${formatMoneyRat(current.toYuan(current.unknownFundUnits))} 基金未识别。`;
     }
     if (current.unknownDisclosureUnits > 0n) {
-      summaryText += `当前基金披露暂不可用，间接持仓未知，仅展示已确认的直接金额。`;
+      summaryText += "基金披露暂不可用，间接持仓按未知处理。";
     }
   }
 
@@ -164,7 +164,7 @@ export default function PortfolioOverlap({
       currentIndustryRow && baselineIndustryRow
         ? ratSub(currentIndustryRow.weight, baselineIndustryRow.weight)
         : null;
-    diffText = `当前方案与不买相比：${candidateName} 合计占比${signedPp(stockDiff)}，${candIndustryLabel}合计占比${indDiff ? signedPp(indDiff) : "不变"}，账户现金${signedPp(cashDiff)}。`;
+    diffText = `和不买相比：${candidateName} 占比${signedPp(stockDiff)}，${candIndustryLabel}占比${indDiff ? signedPp(indDiff) : "不变"}，现金${signedPp(cashDiff)}。`;
   }
 
   // 整个账户的行业行：取所有方案里出现过的行业，按当前方案金额从大到小排
@@ -220,12 +220,12 @@ export default function PortfolioOverlap({
 
       {disclosureUnavailable && (
         <div className="alert error" role="alert" data-testid="disclosure-error">
-          <strong>基金披露暂时不可用，下面把基金部分按未识别处理</strong>
+          <strong>基金披露暂时不可用，基金部分按未识别处理</strong>
           <div style={{ marginTop: 4 }}>
             {disclosureError?.message || "披露服务没有返回结果"}
           </div>
           <div className="small" style={{ marginTop: 4 }}>
-            直接持仓和历史风险比较仍然有效，基金金额没有凭空变成 0，而是单独列在「未识别」里。
+            直接持仓和历史风险对比仍然有效；基金金额没有清零，而是计入「未识别」。
           </div>
           <button
             type="button"
@@ -245,7 +245,9 @@ export default function PortfolioOverlap({
       )}
       {disclosureData.notice && (
         <div className="alert warn" data-testid="disclosure-notice">
-          {disclosureData.notice}
+          {disclosureData.source === "fixture"
+            ? "演示披露数据（模拟）：真实基金持仓尚未接入，真实 ETF 会按「未识别」处理。"
+            : disclosureData.notice}
         </div>
       )}
 
@@ -385,10 +387,9 @@ export default function PortfolioOverlap({
           )}
 
           {current.unknownFundUnits > 0n && (
-            <p className="muted small" style={{ margin: "8px 0 0" }} data-testid="unknown-stock-note">
-              已识别金额只包含披露里能确认的部分：基金还有{" "}
-              <strong>{formatMoneyRat(current.toYuan(current.unknownFundUnits))}</strong>{" "}
-              未识别，未分摊给已知股票，也没有被当成持有零元。
+            <p className="muted small" style={{ margin: "10px 0 0" }} data-testid="unknown-stock-note">
+              基金还有 <strong>{formatMoneyRat(current.toYuan(current.unknownFundUnits))}</strong>{" "}
+              未识别，未分摊给已知股票，也不当作持有 0 元。
             </p>
           )}
         </>
@@ -457,11 +458,11 @@ export default function PortfolioOverlap({
         </table>
       </div>
 
-      <p className="muted small" style={{ margin: "8px 0 0" }}>
+      <p className="muted small" style={{ margin: "10px 0 0" }}>
         {showStockTable
-          ? `前几行解释 ${candidateName}，后几行解释整个账户，两组不能相加。`
+          ? `上面是 ${candidateName} 的穿透，下面是整个账户的行业与未识别金额，两组不能相加。`
           : "上面按整个账户列示行业与未识别金额。"}
-        基金内部未确认的现金保留在「基金未披露或暂无法识别」里，不算账户可用现金。
+        基金内未确认的现金不算账户可用现金。
       </p>
 
       <div className="pf-coverage-row" data-testid="coverage-row">

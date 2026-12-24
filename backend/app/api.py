@@ -9,7 +9,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -23,16 +23,18 @@ from .adapters.materials import parse_material
 from .config import Settings, load_settings
 from .domain.schemas import Snapshot
 from .graph import execute_run
+from .investment_view import compose
+from .task_retry import execute_retry, prepare_retry, retry_info
 from .disclosures import load_disclosures
 from .pipeline import Runtime
 from .portfolio import returns_matrix
 from .position import simulate_portfolio
-from .regime import MarketRegimeService, RegimeError
+from .regime import CST, MarketRegimeService, RegimeError
 from .render import ExportCheckError, diff_snapshots, render_snapshot, to_docx
 from .risk import PortfolioError
 from .skill24 import run_formal_gate, skill24_status
 from .skills import list_cards
-from .store import Store
+from .store import CaseDeleteConflict, Store
 from .use_cases import (
     USE_CASES,
     NotFoundError,
@@ -61,6 +63,27 @@ def _request_hash(req: Any) -> str:
     ).hexdigest()
 
 
+def _purge_checkpoints(path: Path, run_ids: list[str]) -> None:
+    """删除档案时顺带清理 LangGraph 检查点（按 thread_id=run_id）；失败不影响删除结果。"""
+    if not run_ids or not path.exists():
+        return
+    import sqlite3
+
+    try:
+        conn = sqlite3.connect(str(path), timeout=10)
+        try:
+            tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            marks = ",".join("?" for _ in run_ids)
+            for table in ("checkpoints", "writes", "checkpoint_blobs", "checkpoint_writes"):
+                if table in tables:
+                    conn.execute(f"DELETE FROM {table} WHERE thread_id IN ({marks})", run_ids)
+            conn.commit()
+        finally:
+            conn.close()
+    except Exception:  # noqa: BLE001 - 检查点清理失败不阻断删除
+        pass
+
+
 def create_app(
     settings: Settings | None = None,
     runtime: Runtime | None = None,
@@ -76,9 +99,52 @@ def create_app(
     store.recover_interrupted_runs()
     executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="research-run")
 
+    # 每日收盘后自动更新大盘量化快照（默认北京时间 18:05；失败保留上一版快照）
+    market_update_state: dict[str, Any] = {
+        "auto": settings.market_auto_update,
+        "at": f"{settings.market_update_hour:02d}:{settings.market_update_minute:02d}",
+        "last_run": None,
+        "last_ok": None,
+        "last_day": None,
+        "last_error": None,
+    }
+
+    def _run_market_update() -> dict[str, Any]:
+        from .market_snapshot import SnapshotUpdateError, update_market_snapshot
+
+        try:
+            summary = update_market_snapshot(settings)
+        except SnapshotUpdateError as exc:
+            return {"ok": False, "error": exc.message}
+        except Exception as exc:  # noqa: BLE001 - 定时任务不得因单次失败中断
+            return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+        return {"ok": True, "day": summary.get("day"), "trend": summary.get("trend")}
+
+    async def _market_daily_loop() -> None:
+        while True:
+            now = datetime.now(CST)
+            target = now.replace(
+                hour=settings.market_update_hour, minute=settings.market_update_minute, second=0, microsecond=0
+            )
+            if target <= now:
+                target += timedelta(days=1)
+            await asyncio.sleep(max(30.0, (target - now).total_seconds()))
+            if target.weekday() >= 5:
+                continue  # 周末不跑，避免重复计算同一交易日
+            result = await asyncio.to_thread(_run_market_update)
+            market_update_state.update(
+                last_run=datetime.now(CST).isoformat(timespec="seconds"),
+                last_ok=bool(result.get("ok")),
+                last_day=result.get("day"),
+                last_error=result.get("error"),
+            )
+
     @asynccontextmanager
     async def lifespan(app: FastAPI):
+        task = asyncio.create_task(_market_daily_loop()) if settings.market_auto_update else None
         yield
+        if task is not None:
+            task.cancel()
         executor.shutdown(wait=False, cancel_futures=False)
 
     app = FastAPI(title="投研工作台 V2", version="2.0.0", lifespan=lifespan)
@@ -101,6 +167,8 @@ def create_app(
             "status": "ok",
             "service": "投研工作台 V2",
             "llm": llm_status(settings),
+            "search": {"enabled": settings.search_enabled, "provider": "bocha"},
+            "market_update": market_update_state,
             "use_cases": {k: {"name": v.name, "description": v.description, "deliverable": v.deliverable} for k, v in USE_CASES.items()},
             "skills": list_cards(),
             "demo_companies": runtime.fixtures.get("companies", {}),
@@ -176,6 +244,15 @@ def create_app(
                     content={"case_id": run["case_id"], "run_id": run["run_id"], "status": run["status"], "replay": True},
                 )
 
+        context = None
+        if req.reference_report:
+            from .use_cases import normalize_as_of
+            ref = req.reference_report
+            original = _snapshot_or_404(ref.case_id, ref.version_id)
+            if (req.mode != "verify" or req.subject != original.subject
+                    or normalize_as_of(req.as_of) != original.as_of):
+                raise HTTPException(status_code=422, detail="综合分析必须匹配原研报的公司及截止时刻")
+            context = compose(original, app.state.market_regime)
         try:
             brief, case_id, parent_version_id, request_hash = validate_run_request(req, store, runtime.fixtures, settings)
         except RequestValidationError as exc:
@@ -189,6 +266,8 @@ def create_app(
         # 防并发重名
         while store.get_run(run_id) is not None:
             run_id = f"RUN-{int(run_id.split('-')[1]) + 1:03d}"
+        if context:
+            store.put_scratch(run_id, "investment_view", context)
         store.put_scratch(run_id, "brief", brief.model_dump(mode="json"))
         store.put_scratch(run_id, "request", req.model_dump(mode="json"))
         try:
@@ -358,6 +437,20 @@ def create_app(
             ],
         }
 
+    @app.delete("/api/cases/{case_id}")
+    def delete_case(case_id: str) -> dict[str, Any]:
+        case = store.get_case(case_id)
+        if case is None:
+            raise HTTPException(status_code=404, detail="档案不存在")
+        try:
+            deleted = store.delete_case(case_id)
+        except CaseDeleteConflict as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        if deleted is None:
+            raise HTTPException(status_code=404, detail="档案不存在")
+        _purge_checkpoints(settings.checkpoint_path, deleted.pop("run_ids", []))
+        return {"ok": True, "case_id": case_id, "deleted": deleted}
+
     def _snapshot_or_404(case_id: str, version_id: str) -> Snapshot:
         case = store.get_case(case_id)
         if case is None:
@@ -366,6 +459,23 @@ def create_app(
         if snap is None:
             raise HTTPException(status_code=404, detail=f"版本 {version_id} 不存在或不属于档案 {case_id}")
         return snap
+
+    @app.get("/api/cases/{case_id}/versions/{version_id}/investment-view")
+    def investment_view(case_id: str, version_id: str):
+        return compose(_snapshot_or_404(case_id, version_id), app.state.market_regime)
+
+    retry_lock = threading.Lock()
+
+    @app.post("/api/cases/{case_id}/versions/{version_id}/retry", status_code=202)
+    def retry_failed_tasks(case_id: str, version_id: str, body: dict[str, list[str]]) -> dict[str, str]:
+        _snapshot_or_404(case_id, version_id)
+        try:
+            with retry_lock:
+                rid = prepare_retry(runtime, case_id, version_id, body.get("task_ids", []))
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        executor.submit(execute_retry, runtime, rid)
+        return {"run_id": rid, "case_id": case_id, "status": "queued"}
 
     @app.get("/api/cases/{case_id}/versions/{version_id}")
     def get_version(case_id: str, version_id: str) -> dict[str, Any]:
@@ -378,6 +488,8 @@ def create_app(
                 parent_diff = diff_snapshots(parent, snap)
         case = store.get_case(case_id)
         view["is_current"] = bool(case and case["current_version_id"] == version_id)
+        info = retry_info(store, case_id, version_id)
+        view["failed_tasks"] = info["failed"] if info else []
         view["parent_diff"] = parent_diff
         view["versions"] = store.list_versions(case_id)
         return view
@@ -395,22 +507,28 @@ def create_app(
         if row is None:
             raise HTTPException(status_code=404, detail="证据不存在或不属于该档案")
         payload = row["payload"]
-        source = None
-        for src in store.list_sources(row["case_id"]):
-            if src["source_id"] == payload.get("source_id"):
-                source = {k: v for k, v in src.items() if k != "text_body"}
-                source["has_text_body"] = bool(src.get("text_body"))
-                break
+        saved = store.query_one("SELECT payload_json FROM sources WHERE case_id=? AND source_id=?",
+                                (row["case_id"], payload["source_id"]))
+        source = json.loads(saved["payload_json"]) if saved else None
         context_text = ""
-        if source is not None:
-            for src in store.list_sources(row["case_id"]):
-                if src["source_id"] == payload.get("source_id") and src.get("text_body"):
-                    body = src["text_body"]
-                    quote = payload.get("quote", "")
-                    idx = body.find(quote)
-                    if idx >= 0:
-                        context_text = body[max(0, idx - 120): idx + len(quote) + 120]
-                    break
+        if source:
+            body = source.pop("text_body", None) or ""
+            source["has_text_body"] = bool(body)
+            locator = payload.get("locator") or {}
+            # 旧快照把多条公告挂在同一来源上，读取时按原记录 ID 还原，避免改写历史版本。
+            if source["doc_type"] == "announcement" and source["source_id"].startswith("SRC-AK-ANN-") and not body:
+                raw = store.query_one("SELECT payload_json FROM records WHERE record_id=? AND kind='announcement'",
+                                      (locator.get("record_key"),))
+                if raw:
+                    record = json.loads(raw["payload_json"])
+                    source.update(url=record.get("url"), title=record["label"], disclosed_at=record.get("disclosed_at"))
+                elif source["source_id"] == f"SRC-AK-ANN-{payload.get('company')}":
+                    source["url"] = None
+            quote = payload.get("quote", "")
+            span = locator.get("span")
+            idx = span[0] if span and body.startswith(quote, span[0]) else body.find(quote)
+            if idx >= 0:
+                context_text = body[max(0, idx - 120): idx + len(quote) + 120]
         return {
             "evidence_id": evidence_id,
             "case_id": row["case_id"],
@@ -570,6 +688,26 @@ def create_app(
             )
         try:
             return service.get(as_of)
+        except RegimeError as exc:
+            return JSONResponse(status_code=exc.status_code, content={"code": exc.code, "message": exc.message})
+
+    @app.get("/api/market/regime/history")
+    def market_regime_history(
+        as_of: str | None = Query(default=None),
+        window: int = Query(default=250),
+    ) -> Any:
+        """沪深300 历史走势与当前值分位（只读）。
+
+        分位表示当前位置在窗口内的排名，不是预测；返回 points 供前端绘图。
+        """
+        service = getattr(app.state, "market_regime", None)
+        if service is None:
+            return JSONResponse(
+                status_code=503,
+                content={"code": "DATA_UNAVAILABLE", "message": "大盘量化服务未配置"},
+            )
+        try:
+            return service.history(as_of, window)
         except RegimeError as exc:
             return JSONResponse(status_code=exc.status_code, content={"code": exc.code, "message": exc.message})
 

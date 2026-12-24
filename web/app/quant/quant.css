@@ -1,0 +1,196 @@
+/* 量化分析页：沿用工作台主题变量，保持与其它模块一致的观感 */
+.quant-page { display: flex; flex-direction: column; gap: 16px; }
+.quant-heading { text-align: center; margin-bottom: 4px; }
+.quant-kicker {
+  display: inline-block;
+  font-size: 11px;
+  letter-spacing: .16em;
+  color: var(--muted);
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  padding: 4px 12px;
+  margin-bottom: 10px;
+}
+.quant-heading h1 { margin: 0 0 6px; font-size: 30px; font-weight: 600; color: var(--ink); }
+.quant-heading p { margin: 0; font-size: 13px; color: var(--muted); }
+
+.quant-query {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 18px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--glass);
+}
+.quant-query label { font-size: 13px; color: var(--muted); }
+.quant-query input[type="date"] {
+  background: var(--wash);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  color: var(--ink);
+  padding: 7px 10px;
+  font-size: 13px;
+  font-family: inherit;
+}
+.quant-hint { font-size: 12px; color: var(--muted); }
+
+.quant-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  align-items: center;
+  font-size: 12px;
+  color: var(--muted);
+  padding: 0 4px;
+}
+.quant-meta strong { color: var(--ink); font-weight: 600; }
+.quant-chip {
+  font-size: 11px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line-strong);
+}
+.quant-chip.ok { color: var(--ink); background: var(--wash); }
+.quant-chip.warn { color: var(--amber); border-color: var(--amber); background: var(--amber-soft); }
+
+.quant-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.quant-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 18px 20px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--glass);
+}
+.quant-label { font-size: 12px; color: var(--muted); }
+.quant-value { font-size: 26px; font-weight: 600; color: var(--ink); line-height: 1.2; }
+.quant-sub { font-size: 12px; color: var(--muted); }
+
+.quant-block {
+  padding: 18px 22px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--glass);
+}
+.quant-block h2 { margin: 0 0 12px; font-size: 15px; font-weight: 600; color: var(--ink); }
+.quant-note { margin: 8px 0 0; font-size: 12px; line-height: 1.8; color: var(--muted); }
+.quant-note strong { color: var(--ink); }
+
+.quant-bars { display: flex; flex-direction: column; gap: 10px; }
+.quant-bar { display: grid; grid-template-columns: 72px 1fr 60px; align-items: center; gap: 12px; font-size: 12px; color: var(--muted); }
+.quant-bar strong { text-align: right; color: var(--ink); font-weight: 600; }
+.quant-track { height: 6px; border-radius: 999px; background: var(--wash); overflow: hidden; }
+.quant-track i { display: block; height: 100%; border-radius: 999px; background: var(--blue); }
+
+.quant-percentile {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px 24px;
+  margin-bottom: 14px;
+}
+.quant-percentile-main { display: flex; flex-direction: column; gap: 4px; }
+.quant-big { font-size: 40px; font-weight: 600; line-height: 1.1; color: var(--ink); }
+.quant-percentile-ref { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 12px; color: var(--muted); }
+.quant-percentile-ref strong { color: var(--ink); font-weight: 600; }
+
+.quant-chart { margin-top: 6px; }
+.quant-chart-plot { position: relative; cursor: crosshair; }
+.quant-chart svg { display: block; width: 100%; height: 170px; overflow: visible; }
+.quant-chart-line {
+  fill: none;
+  stroke: var(--blue);
+  stroke-width: 1.6;
+  vector-effect: non-scaling-stroke;
+}
+.quant-chart-area { fill: color-mix(in srgb, var(--blue) 12%, transparent); stroke: none; }
+.quant-chart-ref {
+  stroke: var(--muted);
+  stroke-width: 1;
+  stroke-dasharray: 4 4;
+  opacity: .55;
+  vector-effect: non-scaling-stroke;
+}
+.quant-chart-dot { fill: var(--blue); stroke: var(--panel); stroke-width: 2; }
+.quant-chart-cursor {
+  stroke: var(--line-strong);
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+  vector-effect: non-scaling-stroke;
+}
+.quant-y-axis {
+  position: absolute;
+  top: 0;
+  right: 2px;
+  height: 170px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: flex-end;
+  font-size: 10px;
+  color: var(--muted);
+  pointer-events: none;
+}
+.quant-ref-label {
+  position: absolute;
+  left: 2px;
+  transform: translateY(-50%);
+  padding: 0 4px;
+  font-size: 10px;
+  color: var(--muted);
+  background: var(--panel);
+  border-radius: 4px;
+  pointer-events: none;
+  white-space: nowrap;
+}
+.quant-tooltip {
+  position: absolute;
+  top: 2px;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 5px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+  font-size: 11px;
+  color: var(--ink);
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 2;
+}
+.quant-tooltip span { font-size: 10px; color: var(--muted); }
+.quant-axis-range { color: var(--muted); }
+.quant-chart-axis {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 6px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+@media (max-width: 1100px) {
+  .quant-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 620px) {
+  .quant-grid { grid-template-columns: 1fr; }
+  .quant-bar { grid-template-columns: 64px 1fr 52px; }
+}
+
+.quant-direction header { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+.quant-direction h2 { margin:0; }
+.qd-stats { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:16px; margin:20px 0 16px; }
+.qd-stats span, .quant-direction summary { color:var(--muted); font-size:12px; }
+.qd-stats strong { display:block; margin-top:5px; color:var(--ink); font-size:clamp(16px,1.55vw,22px); font-variant-numeric:tabular-nums; }
+.qd-stats small { font-size:12px; color:var(--blue); }
+.qd-track { height:8px; border-radius:8px; background:var(--wash); position:relative; }
+.qd-track div { height:100%; background:var(--blue); border-radius:inherit; }
+.qd-track i { position:absolute; top:-4px; width:2px; height:16px; background:var(--ink); }
+.quant-direction summary { margin-top:10px; cursor:pointer; }
+@media(max-width:760px) { .qd-stats { grid-template-columns:1fr 1fr; } }

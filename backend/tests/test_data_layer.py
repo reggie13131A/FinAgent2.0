@@ -259,3 +259,153 @@ def test_announcements_use_record_level_availability(store):
     assert any("缺少披露日期" in reason for reason in result["rejected_reasons"])
     admitted = next(iter(tb.admitted.values()))
     assert "当日日终" in admitted.source_version_note
+
+
+def announcement_row(number, title, day):
+    dt = datetime.fromisoformat(day).replace(tzinfo=TZ)
+    return make_record(record_id=f"AK-{number}", raw_hash=str(number), period=day,
+        dataset="announcement", label=title, text=title, metric="announcement",
+        variable_key=None, value=None, disclosed_at=dt, available_at=dt,
+        url=f"http://www.cninfo.com.cn/new/disclosure/detail?stockCode=600176&announcementId={number}")
+
+
+def test_coverage_individual_pdf_sources_and_pagination(store, monkeypatch):
+    from app.adapters import cninfo
+
+    rows = [announcement_row(1200001, "中国巨石2025年年度报告", "2026-03-20"),
+            announcement_row(1200002, "中国巨石2026年半年度报告", "2026-08-21"),
+            announcement_row(1200003, "中国巨石2026年第三季度报告", "2026-10-20"),
+            announcement_row(1200004, "公告", "2026-12-12"),
+            announcement_row(1200005, "未来公告", "2026-12-26"),
+            announcement_row(1200006, "中国巨石2025年年度报告摘要", "2026-03-20")]
+    provider = FakeProvider()
+    provider.announcements = lambda *args: rows
+    service = DataService(store, provider)
+    body = "正文\n" * 700 + "\f\f第3页经营数据 关键产品销量"
+    monkeypatch.setattr(cninfo, "download", lambda url: url.encode())
+    monkeypatch.setattr(cninfo, "_parse_pdf", lambda data: body)
+    records, errors = service.coverage_announcements("600176", NOW)
+    assert not errors and len(records) == 4
+    tb = make_toolbox(store)
+    tb._ingest_records(records)
+    assert len(tb.sources_by_id) == len({s.url for s in tb.sources_by_id.values()}) == 4
+    page = tb.search_sources("正文")
+    assert page["next_offset"] == 10
+    more = tb.search_sources("正文", offset=page["next_offset"])
+    assert more["hits"] and not set(x["evidence_id"] for x in page["hits"]).intersection(
+        x["evidence_id"] for x in more["hits"])
+    hits = tb.search_sources("关键产品销量")["hits"]
+    assert len(hits) == 4 and all(h["page"] == 3 for h in hits)
+    last = tb.read_evidence(hits[0]["evidence_id"])
+    assert "next_id" not in last
+    assert tb.read_evidence(last["previous_id"])["next_id"] == last["evidence_id"]
+    for ev in tb.admitted.values():
+        if ev.locator.page:
+            start, end = ev.locator.span
+            assert tb.sources_by_id[ev.source_id].text_body[start:end] == ev.quote
+    monkeypatch.setattr(cninfo, "download", lambda url: pytest.fail("缓存命中不应重复下载"))
+    assert service.coverage_announcements("600176", NOW)[1] == []
+    tb._ingest_records(rows[:1])
+    assert all(s.file_fingerprint and s.text_body for s in tb.sources_by_id.values())
+
+
+def test_cninfo_refuses_script_and_untrusted_link(monkeypatch):
+    from app.adapters import cninfo
+    r = announcement_row(123456, "公告", "2026-10-20")
+    assert cninfo.pdf_url(r).endswith("/2026-10-20/123456.PDF")
+    with pytest.raises(ValueError):
+        cninfo.pdf_url(r.model_copy(update={"url": "https://example.org/?announcementId=123456"}))
+
+    class Response:
+        status_code = 200
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            pass
+        def iter_content(self, size):
+            yield b"<script>not a PDF</script>"
+
+    monkeypatch.setattr(cninfo.requests, "get", lambda *args, **kw: Response())
+    with pytest.raises(ValueError, match="PDF"):
+        cninfo.download(cninfo.pdf_url(r))
+
+
+def test_upload_pdf_after_line_60_and_page_boundaries(monkeypatch, tmp_path):
+    import pypdf
+    from app.adapters.materials import parse_material
+    from app.pipeline import _upload_records
+
+    pages = [SimpleNamespace(extract_text=lambda: "表格行\n" * 160),
+             SimpleNamespace(extract_text=lambda: "合并利润表\n末行数据")]
+    monkeypatch.setattr(pypdf, "PdfReader", lambda stream: SimpleNamespace(pages=pages))
+    mat = parse_material("报表.pdf", b"%PDF-test", tmp_path)
+    rt = SimpleNamespace(store=SimpleNamespace(get_material=lambda mid: mat))
+    source, evidence, _ = _upload_records(rt, mat["material_id"], SimpleNamespace(subject=SimpleNamespace(ticker="600176")))
+    assert evidence[-1].locator.page == 2 and "末行数据" in evidence[-1].quote
+    assert "".join(e.quote for e in evidence) == source.text_body.replace("\f", "")
+
+
+def test_local_cached_and_task_budget(store):
+    from app.research import BudgetExceeded
+    tb = make_toolbox(store)
+    store.create_budget(tb.budget_id, tb.run_id, 6, 4)
+    provider = FakeProvider()
+    tb.data_service = DataService(store, provider)
+    tb.data_service.financials("600176")
+    calls = []
+    tb.search_service = SimpleNamespace(search=lambda q, count: calls.append(q) or [{"title": q}])
+    tb.begin_task(2)
+    for i in range(25):
+        tb.search_sources(str(i))
+    tb.fetch_financials()
+    assert store.get_budget(tb.budget_id)["used_retrieval_calls"] == 0
+    tb.web_search("玻纤  市场")
+    tb.web_search(" 玻纤 市场 ")
+    tb.web_search("电子布")
+    with pytest.raises(BudgetExceeded):
+        tb.web_search("库存")
+    tb.begin_task(1)
+    tb.web_search("库存")
+    assert len(calls) == store.get_budget(tb.budget_id)["used_retrieval_calls"] == 3
+
+
+def test_cache_refresh_removes_stale_members_without_losing_history(store):
+    provider = FakeProvider()
+    svc = DataService(store, provider)
+    svc.financials("600176")
+    provider.records = []
+    svc.financials("600176", refresh=True)
+    assert svc.financials("600176") == []
+    assert provider.calls == 2
+    assert store.query_one("SELECT record_id FROM records")["record_id"] == "AK-TEST0001"
+
+
+def test_pdf_failure_keeps_title_and_reports_reason(store, monkeypatch):
+    from app.adapters import cninfo
+
+    row = announcement_row(1200099, "法律意见书", "2026-12-10")
+    provider = FakeProvider()
+    provider.announcements = lambda *args: [row]
+    monkeypatch.setattr(cninfo, "download", lambda url: b"%PDF-invalid")
+    records, errors = DataService(store, provider).coverage_announcements("600176", NOW)
+    assert records[0].label == row.label and not records[0].pdf_text
+    assert errors[0]["material_id"] == row.record_id
+    assert store.query_one("SELECT status FROM fetch_log WHERE kind='announcement_pdf'")["status"] == "error"
+
+
+def test_legacy_evidence_resolves_each_link_without_mutating_source(env):
+    store = env.store
+    records = [announcement_row(1300001, "公告一", "2026-12-08"),
+               announcement_row(1300002, "公告二", "2026-12-09")]
+    store.save_records("announcement", "fake", "600176", "{}", records, "1")
+    tb = make_toolbox(store)
+    sources, evidence, _ = data_records_to_domain(records, tb.brief)
+    legacy = sources[0].model_dump(mode="json")
+    legacy["source_id"] = "SRC-AK-ANN-600176"
+    store.upsert_source("CASE-T1", legacy)
+    for ev, record in zip(evidence, records):
+        ev.source_id = legacy["source_id"]
+        store.upsert_evidence("CASE-T1", "RUN-T1", ev.model_dump(mode="json"))
+        data = env.client.get(f"/api/evidence/{ev.evidence_id}?case_id=CASE-T1").json()
+        assert data["source"]["url"] == record.url
+    assert store.list_sources("CASE-T1") == [legacy]

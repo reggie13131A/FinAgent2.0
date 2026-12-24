@@ -234,6 +234,11 @@ def convert_unit(value: Decimal, unit: str) -> tuple[Decimal, str, str]:
         "亿元": (Decimal("100000000"), "元"),
         "万元/件": (TEN_THOUSAND, "元/件"),
         "万件": (TEN_THOUSAND, "件"),
+        "万吨": (TEN_THOUSAND, "吨"),
+        "万米": (TEN_THOUSAND, "米"),
+        "亿米": (Decimal("100000000"), "米"),
+        "%": (Decimal("0.01"), "比例"),
+        "％": (Decimal("0.01"), "比例"),
     }
     if unit in mapping:
         factor, base = mapping[unit]

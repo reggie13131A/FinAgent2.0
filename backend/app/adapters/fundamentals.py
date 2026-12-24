@@ -16,6 +16,7 @@ from decimal import Decimal, InvalidOperation
 from typing import Any, Protocol
 
 from ..data_layer import DataRecord, DataUnavailable
+from ..domain.metrics import METRIC_MAP
 
 CN_TZ = timezone(timedelta(hours=8))
 
@@ -24,32 +25,6 @@ STATEMENTS = {
     "financial_income": ("stock_profit_sheet_by_report_em", "利润表"),
     "financial_balance": ("stock_balance_sheet_by_report_em", "资产负债表"),
     "financial_cash": ("stock_cash_flow_sheet_by_report_em", "现金流量表"),
-}
-
-# dataset -> [(东财字段, 中文标签, 标准变量键)]
-METRIC_MAP: dict[str, list[tuple[str, str, str]]] = {
-    "financial_income": [
-        ("TOTAL_OPERATE_INCOME", "营业总收入", "total_revenue_cny"),
-        ("OPERATE_INCOME", "营业收入", "operating_revenue_cny"),
-        ("OPERATE_COST", "营业成本", "operating_cost_cny"),
-        ("OPERATE_PROFIT", "营业利润", "operating_profit_cny"),
-        ("TOTAL_PROFIT", "利润总额", "total_profit_cny"),
-        ("NETPROFIT", "净利润", "net_profit_cny"),
-        ("PARENT_NETPROFIT", "归属于母公司股东的净利润", "net_profit_attributable_cny"),
-        ("DEDUCT_PARENT_NETPROFIT", "扣除非经常性损益后的归母净利润", "deducted_net_profit_cny"),
-    ],
-    "financial_balance": [
-        ("TOTAL_ASSETS", "资产总计", "total_assets_cny"),
-        ("TOTAL_LIABILITIES", "负债合计", "total_liabilities_cny"),
-        ("TOTAL_EQUITY", "所有者权益合计", "total_equity_cny"),
-        ("TOTAL_PARENT_EQUITY", "归属于母公司股东权益合计", "equity_attributable_cny"),
-        ("MONETARYFUNDS", "货币资金", "monetary_funds_cny"),
-    ],
-    "financial_cash": [
-        ("NETCASH_OPERATE", "经营活动产生的现金流量净额", "ocf_cny"),
-        ("NETCASH_INVEST", "投资活动产生的现金流量净额", "icf_cny"),
-        ("NETCASH_FINANCE", "筹资活动产生的现金流量净额", "financing_cf_cny"),
-    ],
 }
 
 EM_URL = "https://emweb.securities.eastmoney.com/PC_HSF10/NewFinanceAnalysis/Index?type=web&code={code}"
@@ -264,4 +239,77 @@ class AkshareFundamentals:
                     fetched_at=fetched_at,
                 )
             )
+        return records
+
+    def research_reports(self, symbol: str, days: int = 365) -> list[DataRecord]:
+        """东方财富个股研报题录：报告名、机构、评级、盈利预测与 PDF 链接（不含正文）。"""
+        plain = _plain_code(symbol)
+        fetched_at = datetime.now(CN_TZ)
+        try:
+            df = self.ak.stock_research_report_em(symbol=plain)
+        except Exception as exc:
+            raise DataUnavailable(f"研报获取失败：{type(exc).__name__}: {exc}") from exc
+        if df is None or getattr(df, "empty", True):
+            return []
+        start = fetched_at.date() - timedelta(days=days)
+        records: list[DataRecord] = []
+        for row in df.to_dict("records"):
+            title = str(row.get("报告名称") or "").strip()
+            if not title:
+                continue
+            period = _period(row.get("日期"))
+            if period is None:
+                continue
+            day = date.fromisoformat(period)
+            if day < start or day > fetched_at.date():
+                continue
+            org = str(row.get("机构") or "").strip() or "机构未标注"
+            rating = str(row.get("东财评级") or "").strip()
+            forecasts = []
+            for key, value in row.items():
+                text = str(key)
+                if "盈利预测" not in text:
+                    continue
+                number = _decimal(value)
+                if number is None:
+                    continue
+                year, _, metric = text.partition("-盈利预测-")
+                unit = "元/股" if metric == "收益" else "倍"
+                forecasts.append(f"{year}E {metric} {format(number, 'f')}{unit}")
+            url = str(row.get("报告PDF链接") or "").strip() or EM_URL.format(code=_em_code(plain))
+            disclosed = _day_end(period)
+            raw_hash = _rid("research", plain, org, title, period)
+            summary = (
+                f"{period} 研报：{org}《{title}》"
+                + (f"，评级 {rating}" if rating else "")
+                + (f"；盈利预测 " + "、".join(forecasts[:6]) if forecasts else "")
+                + "（来源：东方财富研报库，仅题录与预测字段，正文见 PDF 链接）。"
+            )
+            records.append(
+                DataRecord(
+                    record_id=f"AK-{raw_hash}",
+                    provider=self.source,
+                    dataset="research_report",
+                    symbol=plain,
+                    period=period,
+                    metric="research_report",
+                    label=title,
+                    value=None,
+                    unit="",
+                    variable_key=None,
+                    text=summary,
+                    disclosed_at=disclosed,
+                    available_at=disclosed or fetched_at,
+                    time_assumption=(
+                        "研报仅有发布日期，按当日日终（Asia/Shanghai）作为可知时点"
+                        if disclosed
+                        else "研报缺少发布日期；可用时间仅记录抓取时间，不通过当时可知准入"
+                    ),
+                    url=url,
+                    locator={"table": "研报列表", "field": "报告名称", "period": period, "source": "eastmoney"},
+                    raw_hash=raw_hash,
+                    fetched_at=fetched_at,
+                )
+            )
+        records.sort(key=lambda r: (r.period or "", r.record_id), reverse=True)
         return records

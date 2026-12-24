@@ -6,10 +6,10 @@ import { api, uploadMaterial } from "../../../lib/api";
 import { WizardSteps } from "../../../components/ui";
 
 const STEPS = [
-  { id: "case", title: "选择档案", sub: "档案 / 父版本" },
-  { id: "changes", title: "调整变化", sub: "假设 / 材料 / 来源" },
-  { id: "confirm", title: "确认更新", sub: "检查变化清单" },
-  { id: "run", title: "生成新版本", sub: "增量更新" },
+  { id: "case", title: "选择档案", sub: "档案 / 基准版本" },
+  { id: "changes", title: "对比新增信息", sub: "假设 / 材料 / 来源" },
+  { id: "confirm", title: "确认追踪", sub: "检查变化清单" },
+  { id: "run", title: "保存追踪简报", sub: "增量新版本" },
 ];
 
 export default function RefreshPage() {
@@ -161,7 +161,7 @@ export default function RefreshPage() {
               <span className="side-link" style={{ cursor: "default" }}>{cases.length} 个</span>
             </div>
             <div className="side-chapters refresh-archives-scroll">
-              {cases.length === 0 && <span className="side-hint">还没有档案，请先完成一次研报产出或观点验证。</span>}
+              {cases.length === 0 && <span className="side-hint">还没有档案，请先完成一次基本面分析。</span>}
               {cases.map((c) => (
                 <button
                   type="button"
@@ -195,14 +195,14 @@ export default function RefreshPage() {
                 <span>来源台账与校验</span>
               </button>
             </div>
-            <p className="side-hint">增量更新只重做受影响部分，其余复用父版本；父版本必须仍是当前版本，否则返回 409。</p>
+            <p className="side-hint">追踪只重做受影响部分，其余复用基准版本；基准版本必须仍是当前版本，否则返回 409。</p>
           </div>
 
           <div className="side-section">
             <button type="button" className="next-btn side-cta" onClick={sideCta} disabled={submitting || !versionDetail}>
-              {submitting ? "提交中…" : "生成新版本"}
+              {submitting ? "提交中…" : "保存追踪简报"}
             </button>
-            <p className="side-hint">仅改假设时不抓取历史材料、不调用模型，复用父版本证据与发现。</p>
+            <p className="side-hint">仅改假设时不抓取历史材料、不调用模型，复用基准版本证据与发现。</p>
           </div>
         </aside>
 
@@ -212,14 +212,14 @@ export default function RefreshPage() {
             <>
               <div className="main-title-row">
                 <div>
-                  <h1 className="main-title">选择档案与父版本</h1>
-                  <p className="main-sub">选择要更新的研究档案；新版本将保留旧版本，旧版本仍可随时打开。</p>
+                  <h1 className="main-title">选择追踪档案</h1>
+                  <p className="main-sub">选择一个已有研报档案作为基准；追踪会对比新增信息并生成新版本，旧版本仍可随时打开。</p>
                 </div>
                 <span className="selected-pill">{versionDetail ? `父版本 ${versionDetail.version_id}` : "待选择"}</span>
               </div>
 
               {cases.length === 0 ? (
-                <div className="empty">还没有档案，请先完成一次研报产出或观点验证。</div>
+                <div className="empty">还没有档案，请先完成一次基本面分析。</div>
               ) : (
                 <>
                   <div className="grid-2">
@@ -263,7 +263,7 @@ export default function RefreshPage() {
               <div className="main-footer">
                 <span className="hint">选择当前版本作为父版本；过期父版本会被后端 409 拒绝。</span>
                 <button type="button" className="next-btn step-action" onClick={() => setStep(2)} disabled={!versionDetail}>
-                  下一步：调整变化 →
+                  下一步：对比新增信息 →
                 </button>
               </div>
             </>
@@ -274,8 +274,8 @@ export default function RefreshPage() {
               <div className="refresh-changes-scroll">
               <div className="main-title-row">
                 <div>
-                  <h1 className="main-title">调整变化</h1>
-                  <p className="main-sub">只修改需要变化的部分：假设、材料、来源、截止日或单段改写。</p>
+                  <h1 className="main-title">对比新增信息</h1>
+                  <p className="main-sub">只修改出现变化的部分：公告/财报材料、来源、假设、截止日或单段改写；系统会逐条对比旧版本。</p>
                 </div>
                 <span className="selected-pill">{summaryItems().length} 项变化</span>
               </div>
@@ -304,23 +304,6 @@ export default function RefreshPage() {
                       <li key={u.material_id}>{u.filename} · <span className="mono">{u.material_id}</span></li>
                     ))}
                   </ul>
-                )}
-                {versionDetail.subject.market === "DEMO" && (
-                  <p className="muted small">
-                    提示：DEMO 档案不接受真实上传材料（命名空间隔离）。DEMO 更正公告 MAT-BASE-CORRECTION 可作为增量材料演示：
-                    <label className="check-item" style={{ marginTop: 6 }}>
-                      <input
-                        type="checkbox"
-                        checked={addMaterialIds.includes("MAT-BASE-CORRECTION")}
-                        onChange={(e) =>
-                          setAddMaterialIds((prev) =>
-                            e.target.checked ? [...prev, "MAT-BASE-CORRECTION"] : prev.filter((x) => x !== "MAT-BASE-CORRECTION")
-                          )
-                        }
-                      />
-                      <span>新增 MAT-BASE-CORRECTION（虚构更正公告：单位变动成本 8 元/件）</span>
-                    </label>
-                  </p>
                 )}
               </div>
 
@@ -375,7 +358,7 @@ export default function RefreshPage() {
 
               <div className="main-footer">
                 <button type="button" className="btn ghost step-action" onClick={() => setStep(1)}>← 上一步</button>
-                <button type="button" className="next-btn step-action" onClick={() => setStep(3)}>下一步：确认更新 →</button>
+                <button type="button" className="next-btn step-action" onClick={() => setStep(3)}>下一步：确认追踪 →</button>
               </div>
             </>
           )}
@@ -384,8 +367,8 @@ export default function RefreshPage() {
             <>
               <div className="main-title-row">
                 <div>
-                  <h1 className="main-title">确认更新</h1>
-                  <p className="main-sub">确认变化清单后生成新版本；旧版本永久保留、可打开。</p>
+                  <h1 className="main-title">确认追踪</h1>
+                  <p className="main-sub">确认变化清单后保存本次追踪简报；旧版本永久保留、可打开。</p>
                 </div>
                 <span className="selected-pill">{versionDetail.version_id} → 新版本</span>
               </div>
@@ -410,7 +393,7 @@ export default function RefreshPage() {
               <div className="main-footer">
                 <button type="button" className="btn ghost step-action" onClick={() => setStep(2)}>← 上一步</button>
                 <button type="button" className="next-btn" onClick={submit} disabled={submitting}>
-                  {submitting ? "正在提交…" : "生成新版本 →"}
+                  {submitting ? "正在提交…" : "保存追踪简报 →"}
                 </button>
               </div>
             </>

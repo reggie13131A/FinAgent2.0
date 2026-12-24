@@ -11,7 +11,7 @@ function ratToNumber(r) {
   return Number(r.num) / Number(r.den);
 }
 
-export default function PortfolioHistogram({ hist, thresholdRat }) {
+export default function PortfolioHistogram({ hist }) {
   const [hover, setHover] = useState(null);
   const bins = hist.bins;
   const plotW = W - PAD.left - PAD.right;
@@ -20,11 +20,8 @@ export default function PortfolioHistogram({ hist, thresholdRat }) {
 
   const dataLo = ratToNumber(bins[0].lo);
   const dataHi = ratToNumber(bins[bins.length - 1].hi);
-  const lineVal = thresholdRat ? -ratToNumber(thresholdRat) : null;
-  let lo = Math.min(dataLo, 0, lineVal === null ? Infinity : lineVal);
-  let hi = Math.max(dataHi, 0, lineVal === null ? -Infinity : lineVal);
-  if (!Number.isFinite(lo)) lo = dataLo;
-  if (!Number.isFinite(hi)) hi = dataHi;
+  let lo = Math.min(dataLo, 0);
+  let hi = Math.max(dataHi, 0);
   if (hi <= lo) {
     const pad = Math.max(1, Math.abs(lo) * 0.05);
     lo -= pad;
@@ -33,7 +30,6 @@ export default function PortfolioHistogram({ hist, thresholdRat }) {
   const xOf = (v) => PAD.left + ((v - lo) / (hi - lo)) * plotW;
   const maxCount = Math.max(1, ...bins.map((b) => b.count));
   const zeroX = xOf(0);
-  const lineX = lineVal === null ? null : xOf(lineVal);
   const hoverBin = hover !== null && bins[hover] ? bins[hover] : null;
   const total = bins.reduce((acc, b) => acc + b.count, 0);
 
@@ -116,31 +112,6 @@ export default function PortfolioHistogram({ hist, thresholdRat }) {
           <text x={zeroX} y={baselineY + 16} textAnchor="middle" fontSize="11" fill="var(--ink)">
             0 元
           </text>
-
-          {/* 用户选择的亏损线 */}
-          {lineX !== null && thresholdRat && (
-            <g>
-              <line
-                x1={lineX}
-                x2={lineX}
-                y1={PAD.top - 4}
-                y2={baselineY}
-                stroke="var(--danger)"
-                strokeWidth="1.4"
-                strokeDasharray="5 3"
-              />
-              <text
-                x={lineX}
-                y={PAD.top - 10}
-                fontSize="11"
-                fontWeight="600"
-                fill="var(--danger)"
-                textAnchor={lineX > PAD.left + plotW * 0.68 ? "end" : "start"}
-              >
-                你在意的亏损线 {formatMoneyRat(thresholdRat)}
-              </text>
-            </g>
-          )}
 
           {/* 坐标轴 */}
           <line

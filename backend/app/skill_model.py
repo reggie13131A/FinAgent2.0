@@ -12,6 +12,8 @@
 """
 from __future__ import annotations
 
+from .domain.metrics import model_value
+
 import re
 import subprocess
 import sys
@@ -38,10 +40,7 @@ PAYOUT_RATE = 0.0
 
 
 def _var(snapshot: Snapshot, key: str) -> Decimal | None:
-    for var in snapshot.variables:
-        if var.variable_key == key and var.provenance == "evidence" and var.value is not None:
-            return var.value
-    return None
+    return model_value(snapshot.variables, key)
 
 
 def extract_inputs(snapshot: Snapshot) -> dict[str, Any] | None:

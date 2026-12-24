@@ -327,3 +327,28 @@ def test_review_rules():
     blocks = [Block(block_id="B1", kind="answer", text_template="利润已经上涨 10%")]
     issues = review_scenario_language(blocks)
     assert issues and issues[0].rule_no == "R-SCEN-001" and issues[0].impact == "block"
+
+
+def test_metric_dictionary_separates_income_profit_and_dates():
+    from app.domain.metrics import canonical_key, period_key
+    assert canonical_key("营收") == canonical_key("OPERATE_INCOME")
+    assert len({canonical_key(k) for k in ["营业总收入", "营业收入", "主营业务收入", "电子布收入"]}) == 4
+    assert len({canonical_key(k) for k in ["净利润", "归母净利", "扣非净利润"]}) == 3
+    assert period_key("FY2025") == period_key("2025年") == "2025-12-31"
+
+
+def test_metric_scope_and_forecast_never_replace_actual():
+    from app.domain.metrics import baseline, incompatible_inputs
+    actual = Variable(variable_key="归母净利", value=Decimal("1"), unit="亿元", period="FY2025", consolidation="合并")
+    estimate = actual.model_copy(update={"value_type": "forecast", "value": Decimal("2")})
+    resolved = resolve_variables([estimate, actual], [])
+    key = "net_profit_attributable_cny"
+    assert baseline(resolved.accepted)[key].value == Decimal("100000000")
+    assert not baseline([estimate])
+    for change in [{"currency": "USD"}, {"consolidation": "母公司"}, {"segment": "其他业务"}]:
+        different = actual.model_copy(update=change)
+        result = resolve_variables([actual, different], [])
+        assert result.conflicts and not result.accepted
+    assert incompatible_inputs([actual, actual.model_copy(update={"period": "FY2024"})])
+    assets = Variable(variable_key="总资产", unit="万元", value=Decimal("1"), period="2025-12-31")
+    assert resolve_variables([assets], []).accepted[0].period_type == "point_in_time"

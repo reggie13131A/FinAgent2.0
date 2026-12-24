@@ -58,7 +58,13 @@ class Changes(StrictModel):
     rewrite_block_id: str | None = None
 
 
+class ReportRef(StrictModel):
+    case_id: str
+    version_id: str
+
+
 class RunRequest(StrictModel):
+    reference_report: ReportRef | None = None
     mode: Mode
     subject: Subject | None = None
     case_id: str | None = None
@@ -172,8 +178,8 @@ class Variable(StrictModel):
     segment: str | None = None
     period: str | None = None
     consolidation: str | None = None
-    period_type: Literal["single_quarter", "cumulative", "annual", "point_in_time"] = "annual"
-    value_type: Literal["actual", "forecast", "assumption"] = "actual"
+    period_type: Literal["single_quarter", "cumulative", "annual", "point_in_time", "ttm"] = "annual"
+    value_type: Literal["actual", "forecast", "assumption", "consensus"] = "actual"
     source_evidence_id: str | None = None
     calc_id: str | None = None
     revision: int = 1
@@ -343,12 +349,15 @@ class HypothesisDraft(StrictModel):
 
 
 class VariableDraft(StrictModel):
+    currency: str = "CNY"
+    segment: str | None = None
+    consolidation: str | None = None
     variable_key: str
     value: Decimal
     unit: str = ""
     period: str | None = None
-    period_type: Literal["single_quarter", "cumulative", "annual", "point_in_time"] = "annual"
-    value_type: Literal["actual", "forecast", "assumption"] = "actual"
+    period_type: Literal["single_quarter", "cumulative", "annual", "point_in_time", "ttm"] = "annual"
+    value_type: Literal["actual", "forecast", "assumption", "consensus"] = "actual"
     source_evidence_id: str | None = None
     label: str = ""
 

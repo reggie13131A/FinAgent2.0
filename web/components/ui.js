@@ -208,8 +208,19 @@ export function EvidenceDrawer({ caseId, evidenceId, onClose, onRef }) {
                 <br />
                 <span className="muted small">{data.source?.publisher}</span>
               </dd>
+              {/^https?:\/\//i.test(data.source?.url || "") && (
+                <>
+                  <dt>原始链接</dt>
+                  <dd>
+                    <a href={data.source.url + (data.evidence.locator.page ? "#page=" + data.evidence.locator.page : "")}
+                       target="_blank" rel="noopener noreferrer">
+                      {data.evidence.locator.page ? "查看原文第 " + data.evidence.locator.page + " 页" : "打开来源"}
+                    </a>
+                  </dd>
+                </>
+              )}
               <dt>来源类型</dt>
-              <dd>{data.source?.doc_type || "—"}{data.source?.simulated ? "（DEMO 虚构材料）" : ""}</dd>
+              <dd>{data.source?.doc_type || "—"}{data.source?.simulated ? "（虚构材料）" : ""}</dd>
               <dt>披露时间</dt>
               <dd>{data.source?.disclosed_at || "—"}{data.source?.revised_at ? `（修订：${data.source.revised_at}）` : ""}</dd>
               <dt>当时可知时间</dt>

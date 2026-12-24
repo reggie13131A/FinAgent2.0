@@ -26,8 +26,8 @@ DEFAULT_BASELINE = PROJECT_ROOT / "backend" / "vendor" / "market_regime" / "snap
 CST = timezone(timedelta(hours=8))
 
 DISPLAY_NOTICE = (
-    "大盘量化结果仅用于历史回放与风险诊断，不代表方向预测；"
-    "不得展示为跌幅、下跌概率或个股结论。"
+    "趋势状态和高波动概率仅作风险诊断，"
+    "不得展示为跌幅、下跌概率或个股结论。独立的十日方向结果仅供研究参考。"
 )
 
 
@@ -175,7 +175,13 @@ class MarketRegimeService:
         actual_as_of = raw.get("as_of")
         actual_day = actual_as_of[:10] if isinstance(actual_as_of, str) else None
         requested = requested_day.isoformat()
+        direction = raw.get("direction_10d") if status == "ok" else None
+        if direction:
+            direction = dict(direction, as_of=actual_as_of, model_version="v3-M1-M4-M5-M6",
+                             target="close[t+11] > close[t+1]", source=self._source)
         return {
+            "contract_version": "market.v1",
+            "direction_10d": direction,
             "status": status,
             "index": raw.get("index", "000300"),
             "index_name": "沪深300",
@@ -197,3 +203,95 @@ class MarketRegimeService:
             "display_notice": DISPLAY_NOTICE,
             "snapshot": self.meta(),
         }
+
+    # -- 历史分位 -----------------------------------------------------------
+    def history(self, as_of: Any = None, window: int = 250) -> dict[str, Any]:
+        """返回查询日之前 window 个交易日的走势与当前值的历史分位。
+
+        分位口径：窗口内不高于当前值的交易日占比，用于回答“当前处于历史的什么位置”，
+        不是预测、也不是涨跌概率。
+        """
+        if as_of is None or (isinstance(as_of, str) and not as_of.strip()):
+            raise RegimeInvalidInput("缺少 as_of：请提供查询日期或时间（如 2026-12-23）")
+        try:
+            window = int(window)
+        except (TypeError, ValueError) as exc:
+            raise RegimeInvalidInput(f"window 不是整数：{window}") from exc
+        if window < 20 or window > 2000:
+            raise RegimeInvalidInput("window 需在 20 到 2000 之间")
+
+        replay = self._maybe_reload()
+        ensure_vendor_importable()
+        from market_regime.infra import Snapshot, cutoff
+
+        snapshot: Snapshot = replay._snapshot
+        try:
+            day = cutoff(as_of)
+        except (ValueError, TypeError) as exc:
+            raise RegimeInvalidInput(f"as_of 不是合法日期：{exc}") from exc
+
+        index = 0
+        for position, value in enumerate(snapshot.dates):
+            if value <= day:
+                index = position + 1
+        rows = snapshot.rows[:index]
+        if not rows:
+            raise RegimeUnavailable(f"截止 {day} 没有可用的历史快照")
+
+        sliced = rows[-window:]
+        points = [
+            {
+                "date": row["date"],
+                "trend": row["trend"],
+                "risk": row["risk"],
+                "volatility_20d_ann": float(row["v20"]),
+                "high_volatility_prob": float(row["p_high_vol_5d"]),
+                "return20": float(row["ret20"]),
+            }
+            for row in sliced
+        ]
+        latest = points[-1]
+        volatilities = [p["volatility_20d_ann"] for p in points]
+        probabilities = [p["high_volatility_prob"] for p in points]
+        returns = [p["return20"] for p in points]
+        return {
+            "status": "ok" if day <= snapshot.dates[-1] else "stale",
+            "requested_as_of": day.isoformat(),
+            "actual_as_of": latest["date"],
+            "window": len(points),
+            "from": points[0]["date"],
+            "to": latest["date"],
+            "latest": latest,
+            "percentiles": {
+                "volatility_pressure": _rank(volatilities, latest["volatility_20d_ann"]),
+                "high_volatility_prob": _rank(probabilities, latest["high_volatility_prob"]),
+                "return20": _rank(returns, latest["return20"]),
+            },
+            "reference": {
+                "volatility_median": _quantile(volatilities, 0.5),
+                "volatility_p80": _quantile(volatilities, 0.8),
+                "volatility_max": max(volatilities),
+                "volatility_min": min(volatilities),
+                "high_vol_prob_median": _quantile(probabilities, 0.5),
+            },
+            "points": points,
+            "notice": "分位只描述当前位置在历史区间中的排名，不构成方向预测或下跌概率。",
+            "display_notice": DISPLAY_NOTICE,
+            "snapshot": self.meta(),
+        }
+
+
+def _rank(values: list[float], current: float) -> float:
+    if not values:
+        return 0.0
+    return sum(1 for v in values if v <= current) / len(values)
+
+
+def _quantile(values: list[float], q: float) -> float:
+    if not values:
+        return 0.0
+    ordered = sorted(values)
+    position = (len(ordered) - 1) * q
+    low = int(position)
+    high = min(low + 1, len(ordered) - 1)
+    return ordered[low] + (ordered[high] - ordered[low]) * (position - low)

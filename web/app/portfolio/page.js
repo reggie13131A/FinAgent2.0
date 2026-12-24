@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import PortfolioPanel from "../../components/PortfolioPanel";
 import { canonicalSymbol, isValidSymbol } from "../../lib/portfolioMath";
+import { readPortfolioDraft, writePortfolioDraft } from "../../lib/portfolioDraft";
 
 function toInputDate(value) {
   const date = value ? new Date(value) : new Date();
@@ -20,12 +21,14 @@ export default function PortfolioPage() {
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
-    const nextSymbol = params.get("symbol") || "600176";
-    const nextName = params.get("name") || "中国巨石";
-    const nextAsOf = toInputDate(params.get("asOf"));
+    const picker = readPortfolioDraft().picker || {};
+    const nextSymbol = params.get("symbol") || picker.symbol || "600176";
+    const nextName = params.get("name") || picker.name || "中国巨石";
+    const nextAsOf = toInputDate(params.get("asOf") || picker.asOf);
     setSymbol(nextSymbol);
     setName(nextName);
     setAsOf(nextAsOf);
+    writePortfolioDraft({ picker: { symbol: nextSymbol, name: nextName, asOf: nextAsOf } });
     if (!isValidSymbol(nextSymbol)) {
       setError("链接中的证券代码无效，请重新输入。");
       setSelected(null);
@@ -44,7 +47,7 @@ export default function PortfolioPage() {
     event.preventDefault();
     setError("");
     if (!isValidSymbol(symbol)) {
-      setError("股票请输入 6 位 A 股代码；演示可输入 DEMO:甲或 DEMO:乙。");
+      setError("股票请输入 6 位 A 股代码（如 600176）。");
       return;
     }
     const parsed = new Date(asOf);
@@ -59,6 +62,7 @@ export default function PortfolioPage() {
       versionId: null,
     };
     setSelected(next);
+    writePortfolioDraft({ picker: { symbol: next.symbol, name: next.name, asOf: asOf } });
     const query = new URLSearchParams({ symbol: next.symbol, name: next.name, asOf: next.asOf });
     window.history.replaceState(null, "", `/portfolio?${query.toString()}`);
   }
@@ -68,22 +72,17 @@ export default function PortfolioPage() {
       <section className="main-card portfolio-intro">
         <div className="eyebrow">PORTFOLIO DESIGN · 仓位方案</div>
         <h1>这笔钱，投多少更合适？</h1>
-        <p>用同一批历史窗口比较投入金额、已有持仓和不同买入方案，看看波动是否超出自己的承受范围。</p>
-        <div className="portfolio-intro-pills">
-          <span className="pill neutral">只做模拟，不会下单</span>
-          <span className="pill neutral">金额不保存</span>
-          <span className="pill neutral">未使用的钱也计入期末财富</span>
-        </div>
+        <p>观察波动是否超出自己的承受范围。</p>
       </section>
 
       <form className="card portfolio-picker" onSubmit={applySubject}>
         <label className="field">
-          股票代码或演示标的
-          <input data-testid="portfolio-symbol" value={symbol} onChange={(event) => setSymbol(event.target.value)} placeholder="例如 600176" />
+          股票代码
+          <input type="text" data-testid="portfolio-symbol" value={symbol} onChange={(event) => setSymbol(event.target.value)} placeholder="例如 600176" />
         </label>
         <label className="field">
           公司名称
-          <input value={name} onChange={(event) => setName(event.target.value)} placeholder="用于页面展示" />
+          <input type="text" value={name} onChange={(event) => setName(event.target.value)} placeholder="用于页面展示" />
         </label>
         <label className="field">
           模拟截止时间
@@ -91,7 +90,7 @@ export default function PortfolioPage() {
         </label>
         <div className="portfolio-picker-actions">
           <button className="btn primary" type="submit">应用标的</button>
-          <span className="muted small">真实标的使用公开前复权日线；DEMO 使用固定演示行情。</span>
+          <span className="muted small">真实标的使用公开前复权日线。</span>
         </div>
       </form>
       {error && <div className="alert error" role="alert">{error}</div>}

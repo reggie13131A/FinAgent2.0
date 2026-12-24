@@ -34,6 +34,10 @@ class IdempotencyConflict(Exception):
     """相同幂等键但请求内容不同。"""
 
 
+class CaseDeleteConflict(Exception):
+    """档案仍有运行中的任务，暂不能删除。"""
+
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS cases (
     case_id TEXT PRIMARY KEY,
@@ -243,6 +247,9 @@ class Store:
                 " ON CONFLICT(dataset) DO UPDATE SET provider=excluded.provider, schema_version=excluded.schema_version",
                 (kind, provider, schema_version, f"{provider} {kind}", ts),
             )
+            # 刷新只替换本次查询的成员。保留历史 records 供旧证据按 ID 回查。
+            conn.execute("DELETE FROM record_cache WHERE kind=? AND symbol=? AND params_key=?",
+                         (kind, symbol, params_key))
             for rec in records:
                 payload = rec.model_dump(mode="json") if hasattr(rec, "model_dump") else dict(rec)
                 conn.execute(
@@ -319,6 +326,47 @@ class Store:
             data["subject"] = json.loads(data.pop("subject_json"))
             result.append(data)
         return result
+
+    def delete_case(self, case_id: str) -> dict[str, Any] | None:
+        """删除档案及其版本、运行、证据与来源；返回删除统计，档案不存在返回 None。
+
+        运行中的档案拒绝删除（CaseDeleteConflict），避免后台执行中的任务写入已删除档案。
+        """
+        with self.tx() as conn:
+            row = conn.execute("SELECT case_id FROM cases WHERE case_id=?", (case_id,)).fetchone()
+            if row is None:
+                return None
+            active = conn.execute(
+                "SELECT COUNT(*) AS n FROM runs WHERE case_id=? AND status IN ('queued','running')", (case_id,)
+            ).fetchone()["n"]
+            if active:
+                raise CaseDeleteConflict(f"档案 {case_id} 还有 {active} 个运行中的任务，请等待结束后再删除")
+            run_rows = conn.execute("SELECT run_id FROM runs WHERE case_id=?", (case_id,)).fetchall()
+            run_ids = [r["run_id"] for r in run_rows]
+
+            def _delete(sql_prefix: str) -> int:
+                return conn.execute(sql_prefix, (case_id,)).rowcount
+
+            deleted = {
+                "versions": _delete("DELETE FROM snapshots WHERE case_id=?"),
+                "runs": _delete("DELETE FROM runs WHERE case_id=?"),
+                "evidence": _delete("DELETE FROM evidence WHERE case_id=?"),
+                "sources": _delete("DELETE FROM sources WHERE case_id=?"),
+                "events": _delete("DELETE FROM events WHERE case_id=?"),
+            }
+            if run_ids:
+                marks = ",".join("?" for _ in run_ids)
+                for table, column in (
+                    ("run_scratch", "run_id"),
+                    ("usage_log", "run_id"),
+                    ("side_effects", "run_id"),
+                    ("idempotency_keys", "run_id"),
+                    ("budgets", "run_id"),
+                ):
+                    conn.execute(f"DELETE FROM {table} WHERE {column} IN ({marks})", run_ids)
+            conn.execute("DELETE FROM budgets WHERE budget_id=?", (f"BUD-{case_id}",))
+            conn.execute("DELETE FROM cases WHERE case_id=?", (case_id,))
+        return {"run_ids": run_ids, **deleted}
 
     # ------------------------------------------------------------------- runs
     def create_run(
@@ -414,16 +462,17 @@ class Store:
 
     # --------------------------------------------------------------- evidence
     def upsert_evidence(self, case_id: str, run_id: str | None, evidence: dict[str, Any]) -> None:
+        self.save_evidence_batch(case_id, run_id, [evidence])
+
+    def save_evidence_batch(self, case_id, run_id, records):
+        timestamp = now_iso()
         with self.tx() as conn:
-            conn.execute(
+            conn.executemany(
                 "INSERT INTO evidence(evidence_id, case_id, source_id, run_id, status, payload_json, created_at)"
                 " VALUES (?,?,?,?,?,?,?) ON CONFLICT(case_id, evidence_id) DO UPDATE SET status=excluded.status,"
-                " payload_json=excluded.payload_json, run_id=excluded.run_id",
-                (
-                    evidence["evidence_id"], case_id, evidence["source_id"], run_id,
-                    evidence.get("admission_status", "pending"),
-                    json.dumps(evidence, ensure_ascii=False), now_iso(),
-                ),
+                " source_id=excluded.source_id, payload_json=excluded.payload_json, run_id=excluded.run_id",
+                ((e["evidence_id"], case_id, e["source_id"], run_id, e.get("admission_status", "pending"),
+                  json.dumps(e, ensure_ascii=False), timestamp) for e in records),
             )
 
     def get_evidence(self, evidence_id: str, case_id: str | None = None) -> dict[str, Any] | None:

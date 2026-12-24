@@ -76,12 +76,21 @@ def update_market_snapshot(
 
     prices_csv, calendar_csv = write_engine_inputs(settings.market_cache_dir, price_result.values, days)
     output = Path(settings.market_snapshot_path)
+    args = (str(prices_csv), str(calendar_csv), target.isoformat(), str(output))
     try:
-        result = engine_update(str(prices_csv), str(calendar_csv), target.isoformat(), str(output))
-    except Exception as exc:
-        raise SnapshotUpdateError(f"引擎计算失败，已保留上一版快照：{exc}", notes) from exc
+        from .market_direction import direction_inputs
+        inputs = direction_inputs(settings.market_cache_dir, target, refresh=data is None)
+        result = engine_update(*args, **inputs)
+    except Exception as direction_error:
+        notes.append(f"十日方向不可用（{type(direction_error).__name__}），仅更新波动风险")
+        try:
+            result = engine_update(*args)
+        except Exception as exc:
+            raise SnapshotUpdateError(f"引擎计算失败，已保留上一版快照：{exc}", notes) from exc
+    direction = result.get("direction_10d")
 
     return {
+        "direction_10d": direction,
         "ok": True,
         "day": target.isoformat(),
         "status": result.get("status"),

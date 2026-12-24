@@ -172,6 +172,7 @@ export function prepareReturns(payload) {
     droppedCount: payload.dropped_count || 0,
     missingBySymbol: payload.missing_by_symbol || {},
     names: payload.names || {},
+    lastClose: payload.last_close || {},
     horizonDays: payload.horizon_days,
   };
 }

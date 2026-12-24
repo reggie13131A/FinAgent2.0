@@ -7,6 +7,8 @@
 """
 from __future__ import annotations
 
+from .domain.metrics import model_value
+
 import importlib.util
 import sys
 from decimal import Decimal
@@ -42,10 +44,7 @@ def charts_available() -> bool:
 
 
 def _var(snapshot: Snapshot, key: str) -> Decimal | None:
-    for var in snapshot.variables:
-        if var.variable_key == key and var.provenance == "evidence" and var.value is not None:
-            return var.value
-    return None
+    return model_value(snapshot.variables, key)
 
 
 def _calc(snapshot: Snapshot, calc_id: str) -> Decimal | None:

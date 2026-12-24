@@ -203,7 +203,7 @@ option {background:var(--panel);color:var(--ink)}
 .home-dashboard .materials-panel .data thead,.home-dashboard .materials-panel .data tbody {display:table;width:100%;table-layout:fixed}
 .home-dashboard .materials-panel .data tbody {max-height:100%;overflow:auto}
 @media(max-width:1100px){.home-dashboard{height:auto;min-height:calc(100dvh - 110px);overflow:visible}.home-dashboard>.grid-2{overflow:visible}.home-dashboard .archive-panel,.home-dashboard .materials-panel{max-height:520px}.home-dashboard .materials-panel .data tbody{max-height:390px}}
-html,body {overflow:hidden}
+html,body {overflow:auto}
 .dashboard-side {overflow:hidden}
 .home-dashboard {min-height:0}
 .home-dashboard .archive-panel {overflow:hidden}
@@ -217,12 +217,20 @@ html,body {overflow:hidden}
 .profile-placeholder {border-top:1px solid var(--line);padding-top:9px;margin-top:4px;color:var(--ink);font-size:12px;line-height:1.55}
 .profile-placeholder small {color:var(--muted)}
 @media(max-width:1100px){html,body{overflow:auto}.home-dashboard .archive-panel{overflow:hidden}.home-dashboard .archive-scroll{max-height:390px}}
-/* 工作台固定在视口内，避免空白页面出现整体滚动 */
-html, body { overflow: hidden; }
-.dashboard-content { height: calc(100dvh - 57px); overflow: hidden; }
-.dashboard-content > .container { height: 100%; padding-bottom: 57px; overflow: hidden; }
+/* 仅首页工作台固定在视口内；其余页面（关于产品、案例详情等）保持正常滚动 */
+body:has(.home-dashboard) { overflow: hidden; }
+/* 视口不足时内容区自身可滚动，避免底部面板被裁切且无法查看 */
+body:has(.home-dashboard) .dashboard-content { height: calc(100dvh - 57px); overflow-y: auto; }
+body:has(.home-dashboard) .dashboard-content > .container { height: auto; min-height: 100%; padding-bottom: 57px; overflow: visible; }
+body:not(:has(.home-dashboard)) .dashboard-content { height: auto; overflow: visible; }
+body:not(:has(.home-dashboard)) .dashboard-content > .container { height: auto; overflow: visible; }
 .dashboard-content > .container { padding-top: 57px; padding-bottom: 57px; box-sizing: border-box; }
-.home-dashboard { height: 100%; min-height: 0; overflow: hidden; }
+.home-dashboard { height: auto; min-height: 100%; overflow: visible; }
+.home-dashboard > .grid-2 { flex: none; min-height: 0; overflow: visible; }
+.home-dashboard .archive-panel,
+.home-dashboard .materials-panel { max-height: 460px; }
+.home-dashboard .archive-scroll { max-height: 400px; }
+.home-dashboard .materials-panel .data tbody { max-height: 360px; overflow: auto; }
 .dashboard-side { height: calc(100dvh - 57px); overflow: hidden; }
 @media (max-width:1100px) {
   html, body { overflow: auto; }
@@ -546,3 +554,33 @@ button strong, button b { font-weight:400 !important; }
 .profile-page .about-heading h1 { margin-top: 6px; }
 
 
+
+/* 基本面分析页：后台运行中提示条 */
+.coverage-running {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  margin-bottom: 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--glass);
+  font-size: 13px;
+  color: var(--ink);
+}
+.coverage-running-text { display: flex; align-items: center; gap: 9px; min-width: 0; }
+.coverage-running-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--blue);
+  animation: coverage-pulse 1.6s ease-out infinite;
+}
+@keyframes coverage-pulse {
+  0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--blue) 55%, transparent); }
+  70% { box-shadow: 0 0 0 8px transparent; }
+  100% { box-shadow: 0 0 0 0 transparent; }
+}

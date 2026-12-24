@@ -132,3 +132,14 @@ def test_formal_export_persists_real_gate_result(tmp_path):
     # 工作底稿仍可导出，旧版本内容不受影响
     ws = env.client.post(f"/api/cases/{cid}/versions/{vid}/export", json={"format": "docx", "delivery": "worksheet"})
     assert ws.status_code == 200
+
+
+def test_metric_dictionary_and_ledgers_exist_before_writing(tmp_path):
+    env, cid, vid, snap = _snapshot_b(tmp_path)
+    folder = env.settings.data_dir / "ledgers" / "RUN-001" / "collect-0"
+    locked = yaml.safe_load((folder / "metric_dictionary.yaml").read_text(encoding="utf-8"))
+    registry = yaml.safe_load((folder / "registry.yaml").read_text(encoding="utf-8"))
+    assert locked["version"] == registry["meta"]["metric_dictionary_version"]
+    assert locked["metrics"]["total_assets_cny"]["timing"] == "point_in_time"
+    assert registry["vars"]["VOLUME_UNITS"]["period_type"] == "annual"
+    assert (folder / "sources.yaml").exists()

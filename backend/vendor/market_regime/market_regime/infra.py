@@ -6,7 +6,8 @@ import csv
 
 CST = timezone(timedelta(hours=8))
 COLUMNS = ('date','trend','trend_days','ret20','risk','risk_days','v20','low','cut20',
-           'cut5','hL','hM','hH','p_high_vol_5d','baseline_5d')
+           'cut5','hL','hM','hH','p_high_vol_5d','baseline_5d',
+           'direction_prob','direction_b0')
 
 
 def cutoff(as_of):
@@ -26,7 +27,7 @@ class Snapshot:
     def __init__(self, path):
         with Path(path).open(encoding='utf-8-sig', newline='') as fp:
             reader = csv.DictReader(fp)
-            if tuple(reader.fieldnames or ()) != COLUMNS:
+            if tuple(reader.fieldnames or ()) not in (COLUMNS, COLUMNS[:-2]):
                 raise ValueError('Unexpected snapshot schema')
             self.rows = list(reader)
         self.dates = [date.fromisoformat(row['date']) for row in self.rows]

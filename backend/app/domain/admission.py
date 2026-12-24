@@ -11,6 +11,8 @@ from decimal import Decimal
 from typing import Any
 
 from .finance import convert_unit
+from .quote_check import check_numbers, scope_issues, period_issues
+from .metrics import normalize, invalid_basis, period_key
 from .schemas import Evidence, Source, Subject, Variable
 
 CLUE_ONLY_DOC_TYPES = {"web_summary", "title", "secondhand", "search_snippet"}
@@ -98,6 +100,12 @@ def _locatable(ev: Evidence, source: Source) -> tuple[bool, str]:
     if loc.locator_type == "api_field" and not loc.field:
         return False, "接口定位缺少字段"
     if source.text_body:
+        if loc.span and len(loc.span) == 2:
+            start, end = loc.span
+            if 0 <= start < end <= len(source.text_body) and source.text_body[start:end] == ev.quote:
+                return True, ""
+            if loc.locator_type == "pdf_page":
+                return False, "PDF 原文偏移与引文不符"
         normalized_body = re.sub(r"\s+", "", source.text_body)
         normalized_quote = re.sub(r"\s+", "", ev.quote)
         if normalized_quote not in normalized_body:
@@ -216,7 +224,7 @@ def resolve_variables(
     grouped: dict[tuple[str, str], list[Variable]] = {}
 
     for raw in variables:
-        var = raw.model_copy(deep=True)
+        var = normalize(raw)
         if var.provenance == "evidence" and var.source_evidence_id:
             ev = admitted_index.get(var.source_evidence_id)
             if ev is None:
@@ -234,50 +242,36 @@ def resolve_variables(
                 var.value = new_value
                 var.unit = base_unit
                 res.notes.append(f"{var.variable_key}：{note}")
-        grouped.setdefault((var.variable_key, var.period or ""), []).append(var)
+        grouped.setdefault((var.variable_key, period_key(var.period)), []).append(var)
 
     for (key, period), group in grouped.items():
-        if len(group) == 1:
-            res.accepted.append(group[0])
-            continue
-        period_types = {v.period_type for v in group if v.period_type != "point_in_time"}
-        value_types = {v.value_type for v in group}
-        units = {v.unit for v in group}
-        values = {v.value for v in group}
-        reasons: list[str] = []
-        if len(period_types) > 1:
-            reasons.append("累计与单季口径混合")
-        if len(units) > 1:
-            reasons.append("不可转换的单位混合：" + " / ".join(sorted(units)))
-        if not reasons and len(value_types) > 1:
-            # 实绩与预测并列：各自内部不得自相矛盾；预测另挂并注明，不进入基准事实
-            actual = [v for v in group if v.value_type == "actual"]
-            forecast = [v for v in group if v.value_type != "actual"]
-            if len({v.value for v in actual}) > 1:
-                reasons.append("实绩数值不一致：" + " / ".join(sorted(str(v.value) for v in actual)))
-            if len({v.value for v in forecast}) > 1:
-                reasons.append("预测数值不一致：" + " / ".join(sorted(str(v.value) for v in forecast)))
-            if not reasons:
-                for v in forecast:
-                    v2 = v.model_copy(deep=True)
-                    v2.value_type = "forecast"
-                    res.accepted.append(v2)
-                res.accepted.extend(actual)
-                res.notes.append(f"{key}：实绩与预测并列保留，预测不进入基准事实")
-                continue
-        elif not reasons and len(values) > 1:
-            reasons.append("同一口径下数值不一致：" + " / ".join(sorted(str(v) for v in values)))
-        if reasons:
-            res.conflicts.append(
-                {
-                    "variable_key": key,
-                    "period": period,
+        # 实绩、我方预测、一致预期和假设各自检查，不允许把假设重标为预测。
+        kinds = {v.value_type for v in group}
+        if "actual" in kinds and "forecast" in kinds:
+            res.notes.append(f"{key}：实绩与预测并列保留，预测不进入基准事实")
+        for kind in sorted(kinds):
+            rows = [v for v in group if v.value_type == kind]
+            reasons = sorted({reason for v in rows if (reason := invalid_basis(v))})
+            for attr, message in (
+                ("period_type", "累计与单季或其他期间口径混合"),
+                ("unit", "不可转换的单位混合"),
+                ("currency", "币种不同"),
+                ("consolidation", "合并范围不同"),
+                ("segment", "业务分部不同"),
+                ("value", "同一口径下数值不一致"),
+            ):
+                values = {getattr(v, attr) for v in rows}
+                if len(values) > 1:
+                    reasons.append(message + "：" + " / ".join(sorted(
+                        "未注明" if x is None else str(x) for x in values)))
+            if reasons:
+                res.conflicts.append({
+                    "variable_key": key, "period": period, "value_type": kind,
                     "reason": "；".join(reasons),
-                    "candidates": [v.model_dump(mode="json") for v in group],
-                }
-            )
-            continue
-        res.accepted.append(group[0])
+                    "candidates": [v.model_dump(mode="json") for v in rows],
+                })
+            else:
+                res.accepted.append(rows[0])
 
     if assumptions:
         for key, value in assumptions.items():
@@ -305,7 +299,7 @@ def resolve_variables(
 # ---------------------------------------------------------------------------
 
 ASPECT_KEYWORDS: dict[str, list[str]] = {
-    "涨价": ["涨价", "提价", "上调", "价格上涨", "售价上涨", "报价上调"],
+    "涨价": ["涨价", "提价", "上调", "价格上涨", "价格大幅上涨", "售价上涨", "报价上调"],
     "降价": ["降价", "下调", "价格下跌"],
     "价格": ["价格", "售价", "报价", "成交价", "均价"],
     "销量": ["销量", "销售量", "出货量", "产量"],
@@ -313,21 +307,20 @@ ASPECT_KEYWORDS: dict[str, list[str]] = {
     "利润": ["利润", "净利", "盈利"],
     "成本": ["成本"],
     "毛利率": ["毛利率"],
-    "产能": ["产能"],
+    "产能": ["产能", "年产", "生产能力"],
     "分红": ["分红", "派息"],
     "回购": ["回购"],
 }
 
-NUMBER_RE = re.compile(r"\d+(?:\.\d+)?")
 # 论断文本中夹带的记录 ID 属于引用元数据，不参与原文数字比对
-ID_TOKEN_RE = re.compile(r"(?:EVD|SRC|MAT|CASE|RUN|CLM|ORIG|EVSET|GAP|CHK|H)-[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*")
+ID_TOKEN_RE = re.compile(r"(?:PDF|EVD|SRC|MAT|CASE|RUN|CLM|ORIG|EVSET|GAP|CHK|H)-[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*")
 
 
 def _strip_ids(text: str) -> str:
     return ID_TOKEN_RE.sub(" ", text)
 
 
-def quote_supports_claim(claim_text: str, quote: str) -> tuple[bool, list[str]]:
+def quote_supports_claim(claim_text: str, quote: str, pairs=None) -> tuple[bool, list[str]]:
     """检查原文引文能否支持论断。返回 (是否支持, 缺失要素列表)。
 
     这是程序化底线检查：论断中出现的关键要素与数字必须能在引文中找到对应，
@@ -339,9 +332,12 @@ def quote_supports_claim(claim_text: str, quote: str) -> tuple[bool, list[str]]:
         if any(k in claim_body for k in keywords):
             if not any(k in quote for k in keywords):
                 missing.append(aspect)
-    claim_numbers = set(NUMBER_RE.findall(claim_body))
-    quote_numbers = set(NUMBER_RE.findall(quote))
-    missing_numbers = sorted(claim_numbers - quote_numbers)
+    if pairs is None:
+        from types import SimpleNamespace
+        pairs = [(SimpleNamespace(quote=quote), None)]
+    missing_numbers = check_numbers(claim_body, pairs)
+    missing.extend(scope_issues(claim_body, quote))
+    missing.extend(period_issues(claim_body, pairs))
     if missing_numbers:
         missing.append("数字 " + "、".join(missing_numbers))
     return (len(missing) == 0), missing
@@ -351,6 +347,7 @@ def verify_claims(
     claim_drafts: list[Any],
     admitted_evidence: list[Evidence],
     task_id: str | None = None,
+    sources: dict[str, Source] | None = None,
 ) -> list[dict[str, Any]]:
     """程序检查：证据 ID 真实存在于授权快照、引文支持论断。
 
@@ -363,6 +360,7 @@ def verify_claims(
         if not draft.support_evidence_ids and draft.claim_type != "inferred":
             issues.append("缺少支持证据")
         valid_quotes: list[str] = []
+        pairs = []
         for eid in draft.support_evidence_ids:
             ev = evidence_index.get(eid)
             if ev is None:
@@ -372,9 +370,10 @@ def verify_claims(
                 # 推断类论断只校验证据真实存在，不要求引文字面覆盖推断结论
                 continue
             valid_quotes.append(ev.quote or "")
+            pairs.append((ev, (sources or {}).get(ev.source_id)))
         # 综合论断可同时引用多条证据：要素与数字须能在所引证据原文的并集中找到
         if draft.claim_type != "inferred" and valid_quotes:
-            ok, missing = quote_supports_claim(draft.text, "\n".join(valid_quotes))
+            ok, missing = quote_supports_claim(draft.text, "\n".join(valid_quotes), pairs)
             if not ok:
                 issues.append(f"引用证据原文未支持论断要素：{'、'.join(missing)}")
         results.append(

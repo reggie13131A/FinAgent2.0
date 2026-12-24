@@ -12,6 +12,8 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 
+from ..domain.schemas import Evidence, Locator
+
 MAX_BYTES = 10 * 1024 * 1024
 ALLOWED_EXTENSIONS = {".txt", ".md", ".csv", ".json", ".pdf"}
 
@@ -94,11 +96,11 @@ def _parse_pdf(data: bytes) -> str:
         reader = PdfReader(io.BytesIO(data))
         pages = []
         for page in reader.pages:
-            pages.append(page.extract_text() or "")
-        text = "\n".join(pages).strip()
+            pages.append((page.extract_text() or "").replace("\f", "\n"))
+        text = "\f".join(pages)
     except Exception as exc:
         raise MaterialRejected(f"PDF 解析失败：{type(exc).__name__}", status="failed") from exc
-    if not text:
+    if not text.strip():
         raise MaterialRejected("PDF 未提取到文本（可能为扫描件，首版不支持 OCR）", status="failed")
     return text
 
@@ -138,6 +140,7 @@ def parse_material(
     try:
         if ext == ".pdf":
             parsed_text = _parse_pdf(content)
+            parsed_json = {"kind": "paged_pdf"}
         elif ext == ".csv":
             text = _decode_text(content)
             parsed_text = text
@@ -172,3 +175,30 @@ def parse_material(
         "parsed_text": parsed_text,
         "parsed_json": parsed_json,
     }
+
+
+def chunks(text, size=700):
+    """保留物理页和原文偏移。优先在行尾分块，单行超长时硬切。"""
+    offset = 0
+    for page, body in enumerate(text.split("\f"), 1):
+        pos = 0
+        while pos < len(body):
+            end = min(pos + size, len(body))
+            if end < len(body):
+                cut = body.rfind("\n", pos + size // 2, end)
+                if cut >= 0:
+                    end = cut + 1
+            if body[pos:end].strip():
+                yield page, offset + pos, offset + end, body[pos:end]
+            pos = end
+        offset += len(body) + 1
+
+
+def page_evidence(source, symbol, prefix, text, offset=0, pdf=True):
+    for i, (page, start, end, quote) in enumerate(chunks(text), 1):
+        yield Evidence(
+            evidence_id=f"{prefix}-{i:04d}", source_id=source.source_id,
+            company=symbol, quote=quote, available_at=source.disclosed_at,
+            locator=Locator(locator_type="pdf_page" if pdf else "text_span",
+                            page=page if pdf else None, span=[offset + start, offset + end], quote=quote),
+        )

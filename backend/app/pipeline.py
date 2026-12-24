@@ -16,6 +16,7 @@ from typing import Any, Callable
 
 from .config import Settings
 from .domain import finance
+from .domain.metrics import baseline, dictionary, incompatible_inputs
 from .domain.admission import AdmissionContext, admit_evidence, resolve_variables, verify_claims
 from .domain.finance import CalcMissing, display, display_percent
 from .domain.review import (
@@ -88,6 +89,7 @@ class Runtime:
     search_fail: bool = False
     known_companies: dict[str, str] = field(default_factory=dict)
     data_service: Any = None
+    search_service: Any = None
 
     def __post_init__(self) -> None:
         if self.quant_port is None:
@@ -99,6 +101,10 @@ class Runtime:
             from .data_layer import DataService
 
             self.data_service = DataService(self.store, ttl_hours=self.settings.data_cache_ttl_hours)
+        if self.search_service is None and self.settings.search_enabled:
+            from .adapters.websearch import BochaSearch
+
+            self.search_service = BochaSearch(self.settings.bocha_api_key, self.settings.bocha_endpoint)
 
 
 def _now() -> datetime:
@@ -175,6 +181,14 @@ def _upload_records(rt: Runtime, material_id: str, brief: Brief) -> tuple[Source
     if not mat:
         return None
     uploaded_at = _parse_dt(mat["created_at"])
+    if mat["filename"].lower().endswith(".pdf") and not mat.get("parsed_json") and mat.get("path"):
+        # 老版上传记录的纯文本没有保留物理分页。
+        from pathlib import Path
+        from .adapters.materials import _parse_pdf
+        content = Path(mat["path"]).read_bytes()
+        if hashlib.sha256(content).hexdigest() != mat["fingerprint"]:
+            raise ValueError("历史上传 PDF 指纹不一致")
+        mat["parsed_text"] = _parse_pdf(content)
     source = Source(
         source_id=f"SRC-{material_id}",
         publisher=f"用户上传：{mat['filename']}",
@@ -235,23 +249,9 @@ def _upload_records(rt: Runtime, material_id: str, brief: Brief) -> tuple[Source
             )
     else:
         text = mat.get("parsed_text") or ""
-        pos = 0
-        for idx, line in enumerate([ln.strip() for ln in text.splitlines() if ln.strip()][:60]):
-            start = text.find(line, pos)
-            end = start + len(line) if start >= 0 else None
-            pos = end or pos
-            eid = f"EVD-{material_id}-{idx + 1:02d}"
-            evidence.append(
-                Evidence(
-                    evidence_id=eid,
-                    source_id=source.source_id,
-                    company=brief.subject.ticker,
-                    quote=line,
-                    locator=Locator(locator_type="text_span", span=[start, end] if start >= 0 else None, quote=line),
-                    available_at=uploaded_at,
-                    revision=1,
-                )
-            )
+        from .adapters.materials import page_evidence
+        evidence.extend(page_evidence(source, brief.subject.ticker, f"EVD-{material_id}", text,
+                                      pdf=mat["filename"].lower().endswith(".pdf")))
     return source, evidence, variables
 
 
@@ -273,6 +273,7 @@ def node_scope(rt: Runtime, state: dict[str, Any]) -> dict[str, Any]:
     store.update_run(run_id, status="running", stage="scope")
     _emit(rt, run_id, case_id, "scope", "running", "锁定公司身份、截止时刻、口径与必答任务")
 
+    store.put_scratch(run_id, "metric_dictionary", dictionary())
     existing = store.get_budget(brief.budget_id)
     if existing is None:
         if brief.depth == "deep":
@@ -461,20 +462,29 @@ def node_collect(rt: Runtime, state: dict[str, Any]) -> dict[str, Any]:
     if brief.subject.market != "DEMO" and parent is None and rt.data_service is not None and (rt.settings.llm_enabled or brief.collect_only):
         from .research import data_records_to_domain
 
-        for kind in ("financials", "announcement"):
+        for kind in ("financials", "announcement", "research_report"):
             marker = f"auto:{kind}"
             if marker in collected_before:
                 continue
-            if not store.reserve_budget(brief.budget_id, "retrieval", 1):
-                material_errors.append({"material_id": marker, "error": "检索预算不足，未能自动获取数据源"})
-                continue
-            store.log_usage(run_id, "collect", "retrieval", input_fingerprint=marker, amount=1, status="ok")
+            # 固定三种自动预取单独记账，不占用研究员的外部检索额度。
+            store.log_usage(run_id, "collect", "prefetch", input_fingerprint=marker)
             try:
                 if kind == "financials":
                     auto_records = rt.data_service.financials(brief.subject.ticker)
+                elif kind == "announcement":
+                    if hasattr(rt.data_service, "coverage_announcements"):
+                        auto_records, errors = rt.data_service.coverage_announcements(
+                            brief.subject.ticker, brief.as_of, rt.settings.max_concurrency)
+                        material_errors.extend(errors)
+                        count = sum(bool(r.pdf_text) for r in auto_records)
+                        _emit(rt, run_id, case_id, "collect", "running",
+                              f"巨潮公告 {len(auto_records)} 份，取得 PDF 正文 {count} 份，其余仅题录")
+                    else:
+                        auto_records = rt.data_service.announcements(brief.subject.ticker)
                 else:
-                    auto_records = rt.data_service.announcements(brief.subject.ticker)
+                    auto_records = rt.data_service.research_reports(brief.subject.ticker)
                 auto_sources, auto_evidence, auto_vars = data_records_to_domain(auto_records, brief)
+                store.put_scratch(run_id, marker, [r.model_dump(mode="json", exclude={"pdf_text"}) for r in auto_records])
             except Exception as exc:
                 # 数据源失败只登记缺口，不阻断用户上传材料的准入
                 material_errors.append({"material_id": marker, "error": f"{type(exc).__name__}: {exc}"})
@@ -498,11 +508,21 @@ def node_collect(rt: Runtime, state: dict[str, Any]) -> dict[str, Any]:
 
     evidence_set_id = f"EVSET-{run_id}" if outcome.admitted else ""
 
+    # 在研究员开始撰写前锁定当前轮次口径与已准入来源。草稿不占用正式版本号。
+    from .skill24 import write_ledgers
+    draft = Snapshot(
+        version_id=f"{run_id}-collect-{round_no}", case_id=case_id, mode=brief.mode,
+        created_at=_now(), as_of=brief.as_of, subject=brief.subject, question=brief.question,
+        evidence_set_id=evidence_set_id, evidence=outcome.admitted,
+        citation_map=build_citation_map(outcome.admitted)[0],
+        variables=resolution.accepted, sources=list(sources_by_id.values()),
+    )
+    write_ledgers(draft, rt.settings.data_dir / "ledgers" / run_id / f"collect-{round_no}")
+
     # 持久化
     for src in sources_by_id.values():
         store.upsert_source(case_id, src.model_dump(mode="json"))
-    for ev in all_evidence:
-        store.upsert_evidence(case_id, run_id, ev.model_dump(mode="json"))
+    store.save_evidence_batch(case_id, run_id, (e.model_dump(mode="json") for e in all_evidence))
 
     collect_record = {
         "reused": False,
@@ -549,24 +569,11 @@ def node_collect(rt: Runtime, state: dict[str, Any]) -> dict[str, Any]:
 
 
 def _reverify_parent_claims(parent: Snapshot, admitted: list[Evidence]) -> list[Claim]:
-    evidence_index = {e.evidence_id: e for e in admitted}
     claims: list[Claim] = []
-    for claim in parent.claims:
+    results = verify_claims(parent.claims, admitted, sources={src.source_id: src for src in parent.sources})
+    for claim, result in zip(parent.claims, results):
         copy = claim.model_copy(deep=True)
-        issues: list[str] = []
-        for eid in copy.support_evidence_ids:
-            if eid not in evidence_index:
-                issues.append(f"支持证据 {eid} 已被排除或未准入")
-        if copy.claim_type != "inferred":
-            from .domain.admission import quote_supports_claim
-
-            for eid in copy.support_evidence_ids:
-                ev = evidence_index.get(eid)
-                if ev is None:
-                    continue
-                ok, missing = quote_supports_claim(copy.text, ev.quote)
-                if not ok:
-                    issues.append(f"证据 {eid} 的原文未支持论断要素：{'、'.join(missing)}")
+        issues = result["issues"]
         if issues:
             copy.verification_status = "rejected"
             copy.dispute_reason = "；".join(issues)
@@ -688,6 +695,11 @@ def node_investigate(rt: Runtime, state: dict[str, Any]) -> dict[str, Any]:
                 task_ids = [t for t in task_ids if t != "T-SCENARIO"]
         else:
             research_admitted = admitted
+    retry = store.get_scratch(run_id, "retry")
+    if retry:
+        task_ids = retry["task_ids"]
+        frozen = store.get_snapshot(case_id, retry["version_id"])
+        sources_by_id = {s.source_id: s for s in frozen.sources}
     tasks = [TASKS[t] for t in task_ids if t in TASKS]
 
     # 变量候选：collect 已完成准入与口径解析，直接复用（含自动预取的三表变量）
@@ -709,6 +721,7 @@ def node_investigate(rt: Runtime, state: dict[str, Any]) -> dict[str, Any]:
         sources_by_id=sources_by_id,
         search_fail=rt.search_fail,
         data_service=rt.data_service,
+        search_service=rt.search_service,
     )
 
     if isinstance(researcher, type):
@@ -741,7 +754,7 @@ def node_investigate(rt: Runtime, state: dict[str, Any]) -> dict[str, Any]:
     )
 
     # 论断程序核验（ID 真实存在 + 原文支持结论）
-    new_claims, claim_diags = apply_claim_verification(findings, admitted, run_id)
+    new_claims, claim_diags = apply_claim_verification(findings, admitted, run_id, toolbox.sources_by_id)
     claims = [Claim.model_validate(c) for c in new_claims]
     hypotheses: list[Hypothesis] = []
     candidate_vars: list[Variable] = list(toolbox.variables)
@@ -778,6 +791,7 @@ def node_investigate(rt: Runtime, state: dict[str, Any]) -> dict[str, Any]:
             candidate_vars.append(
                 Variable(
                     variable_key=vd.variable_key,
+                    currency=vd.currency, segment=vd.segment, consolidation=vd.consolidation,
                     value=vd.value,
                     unit=vd.unit,
                     period=vd.period,
@@ -844,10 +858,11 @@ def node_investigate(rt: Runtime, state: dict[str, Any]) -> dict[str, Any]:
                 counter_queries.append(cq)
 
     # 去重变量（按 variable_key + period + 来源证据）
-    seen_vars: set[tuple[str, str, str]] = set()
+    seen_vars = set()
     dedup_vars: list[Variable] = []
     for v in candidate_vars:
-        key = (v.variable_key, v.period or "", v.source_evidence_id or "")
+        key = (v.variable_key, v.period, v.source_evidence_id, v.value, v.unit, v.currency,
+               v.segment, v.consolidation, v.period_type, v.value_type)
         if key in seen_vars:
             continue
         seen_vars.add(key)
@@ -871,8 +886,9 @@ def node_investigate(rt: Runtime, state: dict[str, Any]) -> dict[str, Any]:
     store.put_scratch(run_id, "findings", base_findings)
 
     verified = len(verified_claim_ids)
+    failed_ids = {d["task_id"] for d in outcome.diagnostics if d.get("task_id") and d.get("error")}
     msg = (
-        f"研究员工厂完成 {len(tasks)} 项任务（{outcome.researcher_kind}）：论断 {len(claims)} 条（核验通过 {verified}），"
+        f"完成 {len(tasks)-len(failed_ids)}/{len(tasks)} 项任务（{outcome.researcher_kind}）：论断 {len(claims)} 条（核验通过 {verified}），"
         f"假设 {len(hypotheses)} 条，缺口 {len(gaps)} 条，反证检索 {len(counter_queries)} 次"
     )
     if outcome.diagnostics:
@@ -924,6 +940,11 @@ def _make_calc(
             scenario=scenario,
             display=display_kind,  # type: ignore[arg-type]
         )
+    mismatch = incompatible_inputs([var_map[k] for k in input_keys])
+    if mismatch:
+        return Calculation(calc_id=calc_id, formula=formula, label=label, inputs=inputs,
+                           output=None, unit=unit, missing_reason=mismatch, scenario=scenario,
+                           display=display_kind)
     values = {k: var_map[k].value for k in input_keys}
     try:
         output = fn(values)
@@ -1272,13 +1293,8 @@ def node_evaluate(rt: Runtime, state: dict[str, Any]) -> dict[str, Any]:
     # 口径匹配 + 用户假设单列
     resolution = resolve_variables(candidate_vars, admitted, assumptions=brief.assumptions)
     variables = resolution.accepted
-    var_map: dict[str, Variable] = {}
-    for var in variables:
-        if var.provenance == "assumption" or var.variable_key not in var_map:
-            var_map[var.variable_key] = var
-        # 预测值不覆盖实绩基准
-        if var_map[var.variable_key].value_type == "forecast" and var.value_type == "actual":
-            var_map[var.variable_key] = var
+    resolution.conflicts.extend(collect.get("variable_conflicts", []))
+    resolution.notes.extend(collect.get("variable_notes", []))
 
     # 排除来源导致变量撤回 → 生成缺口
     if resolution.withdrawn:
@@ -1297,10 +1313,7 @@ def node_evaluate(rt: Runtime, state: dict[str, Any]) -> dict[str, Any]:
         for var in list(variables):
             if var.variable_key == w["variable_key"] and var.provenance == "evidence":
                 variables.remove(var)
-    var_map = {}
-    for var in variables:
-        if var.provenance == "assumption" or var.variable_key not in var_map:
-            var_map[var.variable_key] = var
+    var_map = baseline(variables)
 
     # 计算
     calculations, calc_meta = _build_calculations(var_map, brief, parent)
@@ -1441,11 +1454,11 @@ def node_evaluate(rt: Runtime, state: dict[str, Any]) -> dict[str, Any]:
                         )
                     )
 
-    # 去重 gaps（按 description）
-    seen_desc: set[str] = set()
+    # 同一错误涉及不同任务时保留各自的恢复入口。
+    seen_desc = set()
     dedup_gaps: list[Gap] = []
     for g in gaps:
-        key = g.description
+        key = (g.kind, g.description, tuple(g.affected))
         if key in seen_desc:
             continue
         seen_desc.add(key)
@@ -1490,6 +1503,7 @@ def node_evaluate(rt: Runtime, state: dict[str, Any]) -> dict[str, Any]:
         "variable_notes": resolution.notes,
         "researcher_kind": findings.get("researcher_kind", "none"),
         "diagnostics": diagnostics,
+        "task_ids": findings.get("task_ids", []),
         "service_limited": service_limited,
         "repair_gap_ids": repair_gap_ids,
         "untried_material_ids": untried,
@@ -1545,6 +1559,179 @@ def _evidence_markers(evidence: list[Evidence], metrics: set[str] | None = None,
     return "".join(markers)
 
 
+def _pct_text(value: Any) -> str | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return f"{value * 100:.1f}%"
+
+
+def _verify_market_summary(context: dict[str, Any]) -> dict[str, Any]:
+    """把冻结的沪深300量化状态转成可读句子与风险档位；不可用时明确说明。"""
+    market = context.get("market") or {}
+    usable = market.get("status") == "ok" and bool(market.get("current_interpretation_allowed"))
+    risk_raw = market.get("risk_20d")
+    if not usable:
+        return {
+            "usable": False,
+            "sentence": "同期沪深300量化数据缺失或滞后，本次不评估市场时机。",
+            "risk_level": None,
+        }
+    trend = market.get("trend") or "未知"
+    trend_days = market.get("trend_days")
+    risk = risk_raw or "未知"
+    risk_days = market.get("risk_days")
+    vol_text = _pct_text(market.get("volatility_20d_ann"))
+    hv_text = _pct_text((market.get("high_volatility_5d") or {}).get("probability"))
+    direction = market.get("direction_10d") or {}
+    p_text = _pct_text(direction.get("probability"))
+    base_text = _pct_text(direction.get("base_rate"))
+    parts = [
+        f"沪深300处于{trend}状态"
+        + (f"（已持续 {trend_days} 个交易日）" if isinstance(trend_days, int) else "")
+    ]
+    parts.append(f"20 日年化波动 {vol_text}" if vol_text else "20 日年化波动未知")
+    parts.append(
+        f"波动档位为{risk}" + (f"（已持续 {risk_days} 个交易日）" if isinstance(risk_days, int) else "")
+    )
+    if hv_text:
+        parts.append(f"未来 5 日高波动概率 {hv_text}")
+    if p_text and base_text:
+        parts.append(f"10 日上涨概率 {p_text}（历史基准 {base_text}，方向优势未获统计确认，仅供参考）")
+    effective = str(market.get("actual_as_of") or "")[:10]
+    sentence = "；".join(parts) + "。" + (f"数据截至 {effective}。" if effective else "")
+    risk_level = "高" if str(risk_raw) == "高" else "低" if str(risk_raw) == "低" else "中"
+    return {"usable": True, "sentence": sentence, "risk_level": risk_level}
+
+
+def _verify_timing_judgment(
+    context: dict[str, Any],
+    research_status: str,
+    material_gap_count: int,
+    next_check_text: str,
+) -> tuple[dict[str, Any], str]:
+    """基本面状态 × 大盘量化环境 → 时机与节奏判断（只谈证据是否齐备与波动环境，不给买卖结论）。"""
+    market = _verify_market_summary(context)
+    if research_status == "insufficient":
+        fundamental_state = "本次复核证据不足，原判断暂时无法验证"
+        fundamental_action = "先补齐可定位的公司披露材料，再判断是否值得参与"
+    elif research_status != "complete" or material_gap_count > 0:
+        fundamental_state = f"基本面复核为「部分结论」，仍有 {material_gap_count} 项影响结论的缺口"
+        wait = f"等待「{next_check_text}」等核验事件落地" if next_check_text else "等待后续公告或定期报告补齐缺口"
+        fundamental_action = f"原判断只能按条件性结论看待，暂不足以支撑加仓或重仓，{wait}"
+    else:
+        fundamental_state = "基本面证据较完整，原判断依赖的核心事实得到本次复核确认"
+        fundamental_action = "基本面条件相对齐备，是否参与更多取决于价格与你自己的风险承受"
+
+    if not market["usable"]:
+        market_state = "大盘量化状态暂不可用，波动环境未知"
+        rhythm = "若参与，宜控制单笔仓位、留足缓冲"
+    elif market["risk_level"] == "高":
+        market_state = "大盘处于高波动档，短期上下颠簸可能较大"
+        rhythm = "若参与，宜分批、控制单笔仓位，并把投入限定在能承受亏损的金额内"
+    elif market["risk_level"] == "低":
+        market_state = "大盘处于低波动档，环境相对平稳"
+        rhythm = "仍应按自己的风险承受安排，避免因短期平稳放松仓位纪律"
+    else:
+        market_state = "大盘处于中波动档，波动不算极端但谈不上平静"
+        rhythm = "若参与，宜分批、控制单笔仓位，避免一次性重仓"
+
+    timing = (
+        f"{fundamental_state}；{market_state}。{fundamental_action}；{rhythm}。"
+        "指数状态只用来判断波动环境与节奏，不能证明或推翻公司披露，也不预测个股涨跌。"
+    )
+    return market, timing
+
+
+def _apply_reference_verify_context(
+    blocks: list[Block],
+    context: dict[str, Any],
+    *,
+    claims: list[Claim],
+    gaps: list[Gap],
+    reviews: list[Review],
+    next_checks: list[NextCheck],
+    admitted_count: int,
+    research_status: str,
+) -> list[Block]:
+    """带原研报基准的综合分析定稿：把基本面复核与大盘量化环境合成为综合判断与时机评估。"""
+    verified = [c for c in claims if c.verification_status == "verified"]
+    material_gaps = [g for g in gaps if g.material_to_conclusion]
+    next_check_text = ""
+    for item in next_checks:
+        event = (item.event or "").strip()
+        if event:
+            next_check_text = event if len(event) <= 48 else event[:48] + "…"
+            break
+    market, timing = _verify_timing_judgment(context, research_status, len(material_gaps), next_check_text)
+
+    facts_parts: list[str] = []
+    seen: set[str] = set()
+    for claim in verified:
+        text = (claim.text or "").strip().rstrip("。")
+        if not text or text in seen or len(text) < 12:
+            continue
+        if any(word in text for word in ("证券代码", "证券简称", "本组财务与经营数据均为")):
+            continue
+        seen.add(text)
+        if len(text) > 90:
+            text = text[:90] + "…"
+        markers = "".join(f"{{e:{eid}}}" for eid in claim.support_evidence_ids[:1])
+        facts_parts.append(text + markers)
+        if len(facts_parts) >= 3:
+            break
+    facts_text = (
+        "已核验的关键事实：" + "；".join(facts_parts) + "。" if facts_parts else "本次未形成通过核验的关键论断。"
+    )
+
+    blocking = sum(1 for r in reviews if r.impact == "block")
+    status_label = {"complete": "研究完整", "partial": "部分结论", "insufficient": "资料不足"}.get(
+        research_status, research_status
+    )
+    verdict = {
+        "complete": "原判断依赖的核心事实在本次复核中得到确认，但结论仍受限于已披露信息的范围。",
+        "partial": "原判断目前只能视为「条件性成立」：已披露事实支持其中的事实部分，关键假设与缺口尚未被证实。",
+        "insufficient": "本次复核证据不足，原判断暂时无法验证。",
+    }.get(research_status, "本次复核已给出部分结论，尚不能完全确认原判断。")
+
+    answer_text = (
+        f"综合判断：{verdict}\n\n"
+        f"① 基本面复核（{status_label}）：本次准入 {admitted_count} 条证据，核验通过 {len(verified)} 条论断，"
+        f"登记 {len(gaps)} 项缺口（{len(material_gaps)} 项影响结论）"
+        + (f"，{blocking} 项审查阻断" if blocking else "")
+        + f"。{facts_text}\n\n"
+        f"② 市场与量化环境：{market['sentence']}\n\n"
+        f"③ 时机评估：{timing}"
+    )
+    existing_answer = next((b for b in blocks if b.block_id == "BLK-ANSWER"), None)
+    new_answer = Block(
+        block_id="BLK-ANSWER",
+        kind="answer",
+        title="综合判断",
+        text_template=answer_text,
+        hypothesis_ids=list(existing_answer.hypothesis_ids) if existing_answer else [],
+    )
+    updated = [new_answer if b.block_id == "BLK-ANSWER" else b for b in blocks]
+
+    original_date = str(context.get("as_of") or "")[:16].replace("T", " ")
+    note_text = (
+        f"原研报 {context.get('case_id')} · {context.get('version_id')}（截止 {original_date}）。"
+        f"{context.get('stance', '')}"
+        f"量化环境：{market['sentence']}"
+        f"时机判断：{timing}"
+        f"{context.get('boundary', '')}"
+    )
+    note = Block(
+        block_id="BLK-MARKET-CONTEXT",
+        kind="note",
+        title="量化与时机评估",
+        text_template=note_text,
+        meta={"investment_view": context},
+    )
+    updated = [b for b in updated if b.block_id != "BLK-MARKET-CONTEXT"]
+    updated.insert(1 if updated else 0, note)
+    return updated
+
+
 def _build_blocks(
     brief: Brief,
     evaluation: dict[str, Any],
@@ -1569,11 +1756,7 @@ def _build_blocks(
         **evaluation,
     }
     blocks: list[Block] = []
-    var_map: dict[str, Variable] = {}
-    for raw in evaluation["variables"]:
-        var = Variable.model_validate(raw)
-        if var.provenance == "assumption" or var.variable_key not in var_map:
-            var_map[var.variable_key] = var
+    var_map = baseline(Variable.model_validate(raw) for raw in evaluation["variables"])
     calcs = {c["calc_id"]: Calculation.model_validate(c) for c in evaluation["calculations"]}
     calc_meta = evaluation["calc_meta"]
     meets = evaluation.get("meets_target")
@@ -1710,7 +1893,9 @@ def _build_blocks(
 
     elif mode == "coverage":
         # coverage 概览结论 + 只输出所选章节（固定章序），不输出通用段落
-        status_text = "部分结论" if gaps else "研究完整"
+        status_text = {"partial": "部分结论", "complete": "研究完整", "insufficient": "资料不足"}[
+            _research_status(brief, admitted, gaps, evaluation, collect_only=False)
+        ]
         answer = (
             f"公司研究概览（{status_text}）：已准入 {len(admitted)} 条证据，"
             f"完成 {sum(1 for c in calcs.values() if c.output is not None)} 项计算，登记 {len(gaps)} 项缺口。"
@@ -1723,6 +1908,16 @@ def _build_blocks(
         for ch in selected:
             block = _build_chapter_block(ch, brief, evaluation, admitted, var_map, calcs, claims, gaps, risks_cov, next_cov, calc_meta)
             if block is not None:
+                tid = {"company": "T-BUSINESS", "thesis": "T-THESIS", "financials": "T-FINANCIALS",
+                       "risks": "T-RISK", "conclusion": "T-CONCLUSION"}.get(ch)
+                error = next((d["error"] for d in evaluation.get("diagnostics", [])
+                              if d.get("task_id") == tid and d.get("error")), None)
+                statuses = {c.verification_status for c in claims if c.task_id == tid}
+                if error or statuses == {"rejected"}:
+                    reason = ("模型请求超时" if "timeout" in error.lower() else "分析任务执行失败") if error else "本节论断未通过证据核验"
+                    hint = "可单独补跑该任务。" if error else "请核对原文或补充引用。"
+                    block.text_template = reason + "。" + hint + (block.text_template if block.meta.get("available") else "")
+                    block.meta["reason"] = "task_failed" if error else "verification_failed"
                 blocks.append(block)
         if brief.depth == "deep" and admitted:
             blocks.append(
@@ -1964,30 +2159,50 @@ def _build_chapter_block(
         return picked
 
     def _claim_text(c: Claim) -> str:
-        refs = "".join(f"{{e:{eid}}}" for eid in c.support_evidence_ids[:2])
+        refs = "".join(f"{{e:{eid}}}" for eid in c.support_evidence_ids)
         return f"{c.text}{refs}"
 
     if chapter == "company":
         biz_ev = [e for e in admitted if e.metric in {"business_description", "capacity"}]
-        # 仅取 T-BUSINESS 的业务论断：仅有行业调价/公司收入等 T-FACTS 事实而无业务披露时仍标注暂不能判断
-        biz_claims = _task_claims("T-BUSINESS", limit=6)
+        # 业务任务无产出时，只复用有业务语义、可回查且已经通过核验的事实。
+        candidates = _task_claims("T-BUSINESS", limit=len(claims))
+        # 长报告先覆盖各主题，再按原顺序补满，避免财务数字挤掉客户和竞争格局。
+        biz_claims = []
+        for terms in (("主营", "主要产品"), ("经营模式", "营销模式", "盈利模式"),
+                      ("分产品", "分部收入"), ("客户集中", "前五", "主要客户"),
+                      ("竞争格局", "行业地位", "市场份额"), ("利润机制", "盈利驱动", "毛利率")):
+            match = next((c for c in candidates if c not in biz_claims and c.claim_type == "disclosed_fact"
+                          and any(term in c.text for term in terms)), None)
+            if match:
+                biz_claims.append(match)
+        biz_claims.extend([c for c in candidates if c not in biz_claims][:6-len(biz_claims)])
+        reused = False
+        if not biz_claims and not biz_ev:
+            allowed = {e.evidence_id for e in admitted}
+            for c in _task_claims("T-FACTS", "T-THESIS", "T-FINANCIALS", "T-RISK", "T-CONCLUSION", limit=len(claims)):
+                if c.claim_type != "disclosed_fact" or not set(c.support_evidence_ids) <= allowed:
+                    continue
+                if any(k in c.text for k in ("分产品", "分业务", "主营业务包括", "主营产品", "主要产品", "公司主要从事", "前五大客户", "主要客户", "分部收入", "产能利用率")):
+                    biz_claims.append(c)
+                    reused = True
+                    if len(biz_claims) >= 4:
+                        break
         if not biz_ev and not biz_claims:
-            gap = next((g for g in gaps if "公司与业务" in g.description or "T-BUSINESS" in g.affected), None)
-            reason = gap.description if gap else "现有材料未包含产品、客户、盈利机制与竞争格局的可定位披露"
-            return Block(block_id=bid, kind="chapter", title=title, chapter=chapter, text_template=f"暂不能判断：{reason}。", meta={"available": False})
+            reason = "证据不足，尚未找到可定位的公司业务披露"
+            return Block(block_id=bid, kind="chapter", title=title, chapter=chapter, text_template=f"暂不能判断：{reason}。", meta={"available": False, "reason": "evidence_missing"})
         parts = [f"{e.quote} {{e:{e.evidence_id}}}" for e in biz_ev]
-        parts.extend(_claim_text(c) for c in biz_claims)
-        text = "公司与业务：" + "；".join(parts) + "。"
+        parts.extend(("推断：" if c.claim_type == "inferred" else "") + _claim_text(c) for c in biz_claims)
+        text = ("以下业务信息复用自其他章节已核验的事实。" if reused else "公司与业务：") + "\n\n".join(parts)
         if all(k in var_map for k in ("total_revenue_cny", "cloth_revenue_cny")):
             text += " 收入结构：全年营业收入 {v:total_revenue_cny}，电子布业务收入 {v:cloth_revenue_cny}（权重 {pctc:CALC-SEG-WEIGHT}）。"
         # 销量与均价必须同时可用才写入基期经营数据，避免出现未解析占位符
         if "volume_units" in var_map and "base_price_cny_per_unit" in var_map:
             text += " 基期经营数据：销量 {v:volume_units}，平均售价 {v:base_price_cny_per_unit}。"
         ev_ids: list[str] = []
-        for eid in [e.evidence_id for e in biz_ev] + [x for c in biz_claims for x in c.support_evidence_ids[:2]]:
+        for eid in [e.evidence_id for e in biz_ev] + [x for c in biz_claims for x in c.support_evidence_ids]:
             if eid not in ev_ids:
                 ev_ids.append(eid)
-        return Block(block_id=bid, kind="chapter", title=title, chapter=chapter, text_template=text, evidence_ids=ev_ids, meta={"available": True})
+        return Block(block_id=bid, kind="chapter", title=title, chapter=chapter, text_template=text, evidence_ids=ev_ids, claim_ids=[c.claim_id for c in biz_claims], meta={"available": True, "reused": reused})
     if chapter == "thesis":
         hyps = evaluation.get("hypotheses") or []
         if not hyps:
@@ -2071,6 +2286,8 @@ def _research_status(brief: Brief, admitted: list[Evidence], gaps: list[Gap], ev
         return "insufficient"
     if evaluation.get("service_limited") and not evaluation.get("hypotheses"):
         return "partial"
+    if any(d.get("error") and d.get("task_id") for d in evaluation.get("diagnostics", [])):
+        return "partial"
     material_gaps = [g for g in gaps if g.material_to_conclusion]
     if material_gaps:
         return "partial"
@@ -2078,6 +2295,15 @@ def _research_status(brief: Brief, admitted: list[Evidence], gaps: list[Gap], ev
     done = set(evaluation.get("task_ids") or []) | ({"T-SCENARIO"} if evaluation.get("hypotheses") else set())
     if brief.mode == "refresh" and evaluation.get("researcher_kind") == "reused":
         return "complete"
+    if brief.mode == "coverage" and any(
+        c.get("verification_status") == "rejected" for c in evaluation.get("claims", [])
+    ):
+        return "partial"
+    if "T-CONCLUSION" in required and not any(
+        c.get("task_id") == "T-CONCLUSION" and c.get("verification_status") == "verified"
+        for c in evaluation.get("claims", [])
+    ):
+        return "partial"
     if required - done:
         return "partial"
     return "complete"
@@ -2207,7 +2433,12 @@ def node_commit(rt: Runtime, state: dict[str, Any]) -> dict[str, Any]:
     if brief.mode == "refresh" and brief.parent_version_id:
         parent = store.get_snapshot(case_id, brief.parent_version_id)
 
+    retry = store.get_scratch(run_id, "retry")
+    if retry:
+        parent = store.get_snapshot(case_id, retry["version_id"])
+        sources_by_id = {s.source_id: s for s in parent.sources}
     blocks, research_status = _build_blocks(brief, evaluation, admitted, rejected, parent, collect)
+    context = store.get_scratch(run_id, "investment_view")
     citation_map, _ = build_citation_map(admitted)
     version_id = store.next_version_id(case_id)
 
@@ -2219,6 +2450,18 @@ def node_commit(rt: Runtime, state: dict[str, Any]) -> dict[str, Any]:
     risks = [RiskItem.model_validate(r) for r in evaluation.get("risks", [])]
     gaps = [Gap.model_validate(g) for g in evaluation.get("gaps", [])]
     next_checks = [NextCheck.model_validate(n) for n in evaluation.get("next_checks", [])]
+
+    if context and brief.mode == "verify":
+        blocks = _apply_reference_verify_context(
+            blocks,
+            context,
+            claims=claims,
+            gaps=gaps,
+            reviews=reviews,
+            next_checks=next_checks,
+            admitted_count=len(admitted),
+            research_status=research_status,
+        )
 
     change_summary: list[dict[str, Any]] = []
     if parent is not None:
@@ -2297,7 +2540,7 @@ def node_commit(rt: Runtime, state: dict[str, Any]) -> dict[str, Any]:
     snapshot = _finalize_snapshot(rt, snapshot, brief, run_id)
     snapshot = snapshot.model_copy(update={"usage": store.usage_summary(run_id)})
 
-    expected_parent = brief.parent_version_id if brief.mode == "refresh" else None
+    expected_parent = brief.parent_version_id if brief.mode == "refresh" or retry else None
     try:
         store.save_snapshot(snapshot, expected_parent)
     except VersionConflict as exc:

@@ -120,6 +120,18 @@ def build_windows(
 
     effective_as_of = min(last_valid_dates)
 
+    # 截至有效截止日的最近收盘价（用来把「持有多少股」折算成市值）
+    eff_index = window_dates.index(effective_as_of)
+    last_close: dict[str, str] = {}
+    for sym, aligned in zip(symbols, aligned_by_symbol):
+        price: Decimal | None = None
+        for j in range(eff_index, -1, -1):
+            if aligned[j] is not None:
+                price = aligned[j]
+                break
+        if price is not None:
+            last_close[sym] = _dec_str(price)
+
     names: dict[str, str] = {}
     names_func = getattr(provider, "names", None)
     if callable(names_func):
@@ -184,6 +196,7 @@ def build_windows(
         "dropped_count": dropped_count,
         "missing_by_symbol": dict(missing),
         "names": names,
+        "last_close": last_close,
     }
 
 

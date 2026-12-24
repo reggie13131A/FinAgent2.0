@@ -13,6 +13,10 @@ def main():
     parser.add_argument('--calendar')
     parser.add_argument('--day')
     parser.add_argument('--output', required=True)
+    parser.add_argument('--pe', help='csi300_pe_monthly.csv path (enables 10d direction)')
+    parser.add_argument('--sh000905', help='CSI 500 daily close path')
+    parser.add_argument('--sh000016', help='SSE 50 daily close path')
+    parser.add_argument('--yields', help='china_yield_daily.csv path')
     args = parser.parse_args()
     data, cal, day = args.prices, args.calendar, args.day
     if args.sina:
@@ -28,7 +32,9 @@ def main():
         data = ak.index_zh_daily_sina(symbol='sh000300')
     if cal is None or not day:
         parser.error('Local inputs require --calendar and --day')
-    print(json.dumps(update(data, cal, day, args.output),
+    print(json.dumps(update(data, cal, day, args.output,
+                            pe=args.pe, sh000905=args.sh000905,
+                            sh000016=args.sh000016, yields=args.yields),
                      allow_nan=False, ensure_ascii=False))
 
 

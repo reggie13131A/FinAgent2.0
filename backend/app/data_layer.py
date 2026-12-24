@@ -48,6 +48,8 @@ class DataRecord(BaseModel):
     revision: int = 1
     raw_hash: str = ""
     fetched_at: datetime
+    pdf_text: str | None = None
+    pdf_hash: str | None = None
 
 
 class DataService:
@@ -63,18 +65,43 @@ class DataService:
         self.provider = provider
 
     # ------------------------------------------------------------- public
-    def financials(self, symbol: str, periods: int = 4, refresh: bool = False) -> list[DataRecord]:
+    def financials(self, symbol: str, periods: int = 4, refresh: bool = False, *, on_miss=None) -> list[DataRecord]:
         params = {"periods": periods}
         return self._cached(
-            "financials", symbol, params, lambda: self.provider.financials(symbol, periods=periods), refresh
+            "financials", symbol, params, lambda: self.provider.financials(symbol, periods=periods), refresh, on_miss
         )
 
-    def announcements(self, symbol: str, days: int = 90, refresh: bool = False) -> list[DataRecord]:
-        end = datetime.now(CN_TZ).date()
+    def announcements(self, symbol: str, days: int = 90, refresh: bool = False, *, as_of: datetime | None = None, on_miss=None) -> list[DataRecord]:
+        end = (as_of or datetime.now(CN_TZ)).astimezone(CN_TZ).date()
         start = end - timedelta(days=days)
         params = {"start": start.isoformat(), "end": end.isoformat()}
         return self._cached(
-            "announcement", symbol, params, lambda: self.provider.announcements(symbol, start, end), refresh
+            "announcement", symbol, params, lambda: self.provider.announcements(symbol, start, end), refresh, on_miss
+        )
+
+    def coverage_announcements(self, symbol, as_of, workers=3, limit=40):
+        """最近九十天公告，另取四类最新定期报告。下载额度独立于模型检索。"""
+        from .adapters.cninfo import select_announcements, fetch_documents
+
+        rows = select_announcements(self.announcements(symbol, days=460, as_of=as_of), as_of)
+        failures = []
+        index = {r.record_id: r for r in rows}
+        for key, document, error in fetch_documents(rows[:limit], self.store, workers):
+            r = index[key]
+            if document is None:
+                failures.append({"material_id": key, "error": f"{r.label}：{error}"})
+                continue
+            url, digest, text, _ = document
+            index[key] = r.model_copy(update={"url": url, "pdf_hash": digest, "pdf_text": text,
+                "text": f"{r.period} 公告：{r.label}（来源：巨潮资讯）。"})
+        if len(rows) > limit:
+            failures.append({"material_id": "pdf_limit", "error": f"另有 {len(rows)-limit} 份公告仅采集题录"})
+        return list(index.values()), failures
+
+    def research_reports(self, symbol: str, days: int = 365, refresh: bool = False, *, on_miss=None) -> list[DataRecord]:
+        params = {"days": days}
+        return self._cached(
+            "research_report", symbol, params, lambda: self.provider.research_reports(symbol, days=days), refresh, on_miss
         )
 
     # ------------------------------------------------------------ internal
@@ -85,6 +112,7 @@ class DataService:
         params: dict[str, Any],
         fetch: Callable[[], list[DataRecord]],
         refresh: bool,
+        on_miss: Callable[[], None] | None = None,
     ) -> list[DataRecord]:
         params_key = json.dumps(params, sort_keys=True, ensure_ascii=False)
         if not refresh:
@@ -95,9 +123,9 @@ class DataService:
                 except ValueError:
                     age = self.ttl + timedelta(seconds=1)
                 if age <= self.ttl:
-                    cached = self.store.list_records(kind, symbol, params_key)
-                    if cached:
-                        return cached
+                    return self.store.list_records(kind, symbol, params_key)
+        if on_miss:
+            on_miss()
         started = time.monotonic()
         try:
             records = fetch()

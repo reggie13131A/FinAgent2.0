@@ -11,10 +11,12 @@ python -m market_engine --sina --output data/market_engine_v3.csv
 本地行情模式只需安装 `python -m pip install .`。以下命令使用固定测试数据。
 
 ```powershell
-python -m market_engine --prices fixtures/prices.csv --calendar fixtures/calendar.csv --day 2026-12-22 --output data/demo.csv
+python -m market_engine --prices fixtures/prices.csv --calendar fixtures/calendar.csv --day 2026-12-22 --output data/demo.csv --pe fixtures/pe.csv --sh000905 fixtures/sh000905.csv --sh000016 fixtures/sh000016.csv --yields fixtures/yields.csv
 ```
 
-行情 CSV 必须从 2005-01-04 起覆盖沪深 300 全部交易日，含 date、high、low、close。交易日历列为 trade_date。日期升序且唯一，使用 YYYY-MM-DD。可通过 Python 调用 `market_engine.update(prices, calendar, day, output)`，参数均传字符串。仓库内开发时将 engine 和 src 同时加入 PYTHONPATH。压缩包已包含两个模块。
+行情 CSV 必须从 2005-01-04 起覆盖沪深 300 全部交易日，含 date、high、low、close。交易日历列为 trade_date。日期升序且唯一，使用 YYYY-MM-DD。可通过 Python 调用 `market_engine.update(prices, calendar, day, output, pe=..., sh000905=..., sh000016=..., yields=...)`，参数均传字符串。仓库内开发时将 engine 和 src 同时加入 PYTHONPATH。压缩包已包含两个模块。
+
+10 日方向模型需要额外输入：`--pe`（沪深 300 月度 PE，列 date、pe_ttm）、`--sh000905` 与 `--sh000016`（中证 500 / 上证 50 日线，含 close）、`--yields`（国债收益率日线，含 cn10y，内部按 ffill(5).shift(2) 时点对齐）。四个参数必须同时提供；缺省时快照仍生成，但方向两列为空、查询接口返回 null。
 
 ## 接入
 
@@ -28,4 +30,4 @@ api = MarketReplay("data/market_engine_v3.csv")
 result = api.get("2026-12-23")
 ```
 
-返回沿用 Replay 字段。mode 为 historical_replay，代表查询已生成的收盘快照。检查 status、as_of、snapshot_end，过期或无数据时不要展示为最新预测。high_volatility_5d.probability 表示未来五个交易日年化波动超过 threshold_ann 的估计概率。保留 diagnostic_only，仅作研究展示。没有方向预测、盘中报价、独立 HTTP 服务或交易功能。
+返回沿用 Replay 字段。mode 为 historical_replay，代表查询已生成的收盘快照。检查 status、as_of、snapshot_end，过期或无数据时不要展示为最新预测。high_volatility_5d.probability 表示未来五个交易日年化波动超过 threshold_ann 的估计概率。direction_10d 提供 10 日方向等权组合概率，reference_only 恒为 true、仅作参考。保留 diagnostic_only。没有盘中报价、独立 HTTP 服务或交易功能。

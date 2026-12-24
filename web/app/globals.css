@@ -854,6 +854,10 @@ input[type="file"] {
   line-height: 1.8;
 }
 
+.answer-block .block-text {
+  white-space: pre-wrap;
+}
+
 .answer-block .label {
   font-size: 11px;
   letter-spacing: 0.1em;

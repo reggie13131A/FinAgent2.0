@@ -16,9 +16,9 @@ const STAGES = [
 ];
 
 const MODE_LABEL = {
-  verify: "观点验证",
-  coverage: "研报产出",
-  refresh: "更新判断",
+  verify: "综合分析",
+  coverage: "基本面分析",
+  refresh: "近期追踪",
 };
 
 export default function RunPage() {
@@ -102,7 +102,7 @@ export default function RunPage() {
 
   return (
     <div className={run?.mode==="coverage"?"desk":""}>
-      {run?.mode==="coverage" && <Progress step={5}/>}
+      {run?.mode==="coverage" && <Progress step={4}/>}
       <div className="workspace" style={{ gridTemplateColumns: "1fr" }}>
         <section className="main-card">
           <div className="main-title-row">

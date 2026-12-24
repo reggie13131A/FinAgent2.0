@@ -12,6 +12,8 @@
 """
 from __future__ import annotations
 
+from .domain.metrics import baseline
+
 import re
 from dataclasses import dataclass, field
 from decimal import Decimal
@@ -94,10 +96,7 @@ def build_citation_map(evidence: list[Evidence]) -> tuple[dict[str, str], dict[s
 
 
 def build_context(snapshot: Snapshot) -> RenderContext:
-    variables: dict[str, Variable] = {}
-    for var in snapshot.variables:
-        if var.provenance == "assumption" or var.variable_key not in variables:
-            variables[var.variable_key] = var
+    variables = baseline(snapshot.variables)
     calcs = {c.calc_id: c for c in snapshot.calculations}
     evidence = {e.evidence_id: e for e in snapshot.evidence if e.admission_status == "admitted"}
     citation_map = dict(snapshot.citation_map)

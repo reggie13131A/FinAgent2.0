@@ -12,15 +12,14 @@ import {
   formatMoneyRat,
   formatPercentRat,
   formatYuanInt,
-  frequencyAtLeast,
   positionLimit,
   prepareReturns,
   rat,
-  ratCmp,
   parseYuanInt,
 } from "../lib/portfolioMath";
 import AccountPortfolio from "./AccountPortfolio";
 import PortfolioHistogram from "./PortfolioHistogram";
+import { readPortfolioDraft, writePortfolioDraft } from "../lib/portfolioDraft";
 
 const HORIZON_LABEL = {
   5: "约一周（5 个交易日）",
@@ -33,13 +32,6 @@ const FIXED_SCENARIOS = [
   { pct: -10, label: "跌 10%" },
   { pct: -20, label: "跌 20%" },
   { pct: -30, label: "跌 30%" },
-];
-const LOSS_CHOICES = [
-  { value: "5", label: "5%" },
-  { value: "10", label: "10%" },
-  { value: "20", label: "20%" },
-  { value: "30", label: "30%" },
-  { value: "custom", label: "输入金额" },
 ];
 const TAIL_CHOICES = [
   { value: 30, label: "最差 30%" },
@@ -85,6 +77,22 @@ export default function PortfolioPanel({ symbol, name, asOf, versionId, research
   const [accountMounted, setAccountMounted] = useState(false);
   const [accountSeed, setAccountSeed] = useState(null);
   const singleSnapRef = useRef({});
+  const [hydrated, setHydrated] = useState(false);
+
+  // 切页或刷新后恢复上次所在的模式（单股 / 加入已有持仓）
+  useEffect(() => {
+    const draft = readPortfolioDraft();
+    if (draft.mode === "account") {
+      setMode("account");
+      setAccountMounted(true);
+    }
+    setHydrated(true);
+  }, []);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    writePortfolioDraft({ mode });
+  }, [hydrated, mode]);
 
   function switchMode(next) {
     if (next === mode) return;
@@ -97,18 +105,12 @@ export default function PortfolioPanel({ symbol, name, asOf, versionId, research
           horizon: snap.horizon ?? 20,
         });
         setAccountMounted(true);
-        setNotice(
-          "已切换到账户对比：现金改名为「买入前可用现金」；亏损线改为按账户总资产计算（分母已从「本次投入金额」变为「账户总资产」），比例重置为 10%。单股页的亏损预算不会带到这一页。"
-        );
+        setNotice("已切到账户对比：亏损线按账户总资产计算（默认 10%）。");
       } else {
-        setNotice(
-          "已切换到账户对比：亏损线按账户总资产计算（分母为账户总资产），比例重置为 10%。"
-        );
+        setNotice("已切到账户对比：亏损线按账户总资产计算。");
       }
     } else {
-      setNotice(
-        "已切回单股试算：亏损线按本次投入金额计算（分母为本次投入金额），比例重置为 20%。单股页的输入已恢复。"
-      );
+      setNotice("已切回单股试算：亏损线按本次投入金额计算。");
     }
     setMode(next);
   }
@@ -134,9 +136,6 @@ export default function PortfolioPanel({ symbol, name, asOf, versionId, research
         >
           加入已有持仓
         </button>
-        <span className="muted small">
-          先单独看这笔钱会怎样，再加进你的账户看看整体风险变化。这里只模拟，不下单。
-        </span>
       </div>
       {notice && (
         <div className="alert info" data-testid="mode-notice">
@@ -150,7 +149,6 @@ export default function PortfolioPanel({ symbol, name, asOf, versionId, research
           asOf={asOf}
           versionId={versionId}
           researchRisk={researchRisk}
-          active={mode === "single"}
           snapshotRef={singleSnapRef}
         />
       </div>
@@ -173,7 +171,7 @@ export default function PortfolioPanel({ symbol, name, asOf, versionId, research
   );
 }
 
-function SingleStockView({ symbol, name, asOf, versionId, researchRisk, active, snapshotRef }) {
+function SingleStockView({ symbol, name, asOf, versionId, researchRisk, snapshotRef }) {
   const [cashText, setCashText] = useState("");
   const [budgetText, setBudgetText] = useState("");
   const [horizon, setHorizon] = useState(20);
@@ -184,19 +182,35 @@ function SingleStockView({ symbol, name, asOf, versionId, researchRisk, active, 
   const [busy, setBusy] = useState(false);
   const [hasRun, setHasRun] = useState(false);
   const [tailPct, setTailPct] = useState(5);
-  const [lossMode, setLossMode] = useState("20");
-  const [customLoss, setCustomLoss] = useState("");
+  const [hydrated, setHydrated] = useState(false);
   const seqRef = useRef(0);
   const lastKeyRef = useRef(null);
   const cacheRef = useRef(new Map());
   const firstRenderRef = useRef(true);
+
+  // 切页或刷新后恢复上次填写的内容
+  useEffect(() => {
+    const s = readPortfolioDraft().single;
+    if (s && typeof s === "object") {
+      if (typeof s.cashText === "string") setCashText(s.cashText);
+      if (typeof s.budgetText === "string") setBudgetText(s.budgetText);
+      if ([5, 20, 60].includes(s.horizon)) setHorizon(s.horizon);
+      if (TAIL_CHOICES.some((c) => c.value === s.tailPct)) setTailPct(s.tailPct);
+      if (Number.isSafeInteger(s.investRaw) && s.investRaw >= 0) setInvestRaw(s.investRaw);
+    }
+    setHydrated(true);
+  }, []);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    writePortfolioDraft({ single: { cashText, budgetText, horizon, tailPct, investRaw } });
+  }, [hydrated, cashText, budgetText, horizon, tailPct, investRaw]);
 
   const validation = validateSingleInputs(cashText, budgetText);
   const displayErrors = touched ? validation.errs : {};
   const cash = validation.cash;
   const budget = validation.budget;
   const invest = cash === null ? 0 : Math.min(Math.max(0, investRaw), cash);
-  const cutoffLabel = String(asOf || "").slice(0, 10);
 
   snapshotRef.current = { cashText, cash, invest, horizon };
 
@@ -216,17 +230,7 @@ function SingleStockView({ symbol, name, asOf, versionId, researchRisk, active, 
     setInvestRaw(0);
     setTouched(false);
     setTailPct(5);
-    setLossMode("20");
-    setCustomLoss("");
   }, [symbol, asOf]);
-
-  // 每次回到单股页，重置本模式的默认亏损比例
-  useEffect(() => {
-    if (active) {
-      setLossMode("20");
-      setCustomLoss("");
-    }
-  }, [active]);
 
   async function loadReturns(h, { force = false } = {}) {
     const key = `${canonicalSymbol(symbol)}|${asOf}|${h}|single`;
@@ -324,28 +328,11 @@ function SingleStockView({ symbol, name, asOf, versionId, researchRisk, active, 
     }
   }
 
-  let dRat = null;
-  let lossFieldError = null;
-  if (lossMode === "custom") {
-    const custom = parseYuanInt(customLoss, { allowZero: false });
-    if (custom === null) lossFieldError = "请填一个大于 0 的整数金额（元）";
-    else dRat = rat(BigInt(custom), 1n);
-  } else if (invest > 0) {
-    dRat = rat(BigInt(invest) * BigInt(Number(lossMode)), 100n);
-  }
-
   const readyAll = ready && analysis && !analysis.error;
   const ev = readyAll ? analysis.ev : null;
   const limitInfo = readyAll ? analysis.limitInfo : null;
   const bState = readyAll ? analysis.bState : null;
   const statusMeta = bState && limitInfo && !limitInfo.disabled ? STATUS_META[bState.state] : null;
-
-  let freq = null;
-  let exceedsPrincipal = false;
-  if (ev && dRat && !lossFieldError && invest > 0) {
-    exceedsPrincipal = ratCmp(dRat, rat(BigInt(invest), 1n)) > 0;
-    if (!exceedsPrincipal) freq = frequencyAtLeast(result, ev.losses, dRat);
-  }
 
   let reasonText = "";
   if (limitInfo) {
@@ -385,10 +372,6 @@ function SingleStockView({ symbol, name, asOf, versionId, researchRisk, active, 
           <h2>单股试算 · {name}</h2>
           <span className="pill neutral mono">{symbol}</span>
         </div>
-        <p className="muted small" style={{ marginTop: 0 }}>
-          按你手头的闲置现金和能接受的亏损，估算一个参考投入金额，再把今天的这笔投入放进过去一段段行情里看看会怎样。
-          用截至 <strong>{cutoffLabel}</strong> 的行情计算；只算现金买入，不加杠杆、不算手续费，也不会替你下单。
-        </p>
 
         <form onSubmit={runSimulate}>
           <div className="pf-grid">
@@ -406,17 +389,15 @@ function SingleStockView({ symbol, name, asOf, versionId, researchRisk, active, 
               {displayErrors.cash && <span className="pf-field-error">{displayErrors.cash}</span>}
             </label>
             <label className="field">
-              最差 5% 的平均损失预算（元）
+              股票不可能一直涨，你能接受的最大损失是多少？
               <input
                 type="text"
                 inputMode="numeric"
                 autoComplete="off"
-                placeholder="例如 3000"
+                placeholder="例如 3000 元"
                 value={budgetText}
                 onChange={(e) => setBudgetText(e.target.value)}
               />
-              <span className="pf-hint">按历史上最倒霉的 5% 情况算平均值，不是最多只会亏这么多</span>
-              <span className="pf-note">某一次实际亏损可能超过这个数</span>
               {displayErrors.budget && <span className="pf-field-error">{displayErrors.budget}</span>}
             </label>
             <label className="field">
@@ -433,7 +414,6 @@ function SingleStockView({ symbol, name, asOf, versionId, researchRisk, active, 
             <button type="submit" className="btn primary" disabled={busy}>
               {busy ? "正在算…" : "帮我算一算"}
             </button>
-            <span className="muted small">金额不会保存，也不能用在这里下单。</span>
           </div>
         </form>
       </div>
@@ -463,7 +443,7 @@ function SingleStockView({ symbol, name, asOf, versionId, researchRisk, active, 
 
       {!hasRun && !error && (
         <div className="empty">
-          填好上面三项，点「帮我算一算」，就能看到参考投入上限、不同涨跌下的盈亏，以及历史上这笔钱会怎样。
+          填好上面三项，点「帮我算一算」就能看到结果。
         </div>
       )}
 
@@ -519,10 +499,10 @@ function SingleStockView({ symbol, name, asOf, versionId, researchRisk, active, 
                 </div>
               </>
             )}
-            <p className="muted small" style={{ margin: "4px 0 0" }}>
-              用的是截至 {result.effectiveAsOf} 的行情 · {SOURCE_LABEL[result.source] || result.source}
+            <p className="muted small" style={{ margin: "6px 0 0" }}>
+              行情截至 {result.effectiveAsOf} · {SOURCE_LABEL[result.source] || result.source}
               {result.droppedCount > 0 ? ` · 因缺价跳过 ${result.droppedCount} 段窗口` : ""}。
-              <strong>这只是根据历史估算的参考数字，不是买入建议，也不保证以后会怎样。</strong>
+              <strong>只是按历史估算的参考数字，不是买入建议。</strong>
             </p>
             <details className="pf-details">
               <summary>这些数字是怎么算出来的？</summary>
@@ -609,7 +589,7 @@ function SingleStockView({ symbol, name, asOf, versionId, researchRisk, active, 
               </div>
             </div>
             <p className="muted small" style={{ marginBottom: 0 }}>
-              可以拖过参考上限，看看如果投多了会怎样。拖动滑块只在这里计算，不会重新查行情。
+              可以拖过参考上限，看看投多了会怎样。
             </p>
           </div>
 
@@ -689,9 +669,55 @@ function SingleStockView({ symbol, name, asOf, versionId, researchRisk, active, 
             </p>
           </div>
 
+          <div className="card pf-tail-card" data-testid="tail-card">
+            <div className="card-title">
+              <h2>4. 你想看最差的多少段行情？</h2>
+              <span className="pill warn">最坏情况</span>
+            </div>
+            <p className="pf-tail-lead">
+              看最惨的这批行情里，这笔钱平均会怎样；不影响上面的参考上限。
+            </p>
+            <div className="pf-choice-row pf-tail-choices" data-testid="tail-q">
+              {TAIL_CHOICES.map((c) => (
+                <button
+                  key={c.value}
+                  type="button"
+                  className={`pf-choice ${tailPct === c.value ? "active" : ""}`}
+                  onClick={() => setTailPct(c.value)}
+                >
+                  {c.label}
+                </button>
+              ))}
+            </div>
+            <div className="pf-answer pf-tail-answer" data-testid="tail-answer">
+              如果只看表现最差的 {tailPct}% 时段，这笔钱{esText(ev.tails[tailPct])}。
+            </div>
+            <details className="pf-details" data-testid="es-details">
+              <summary>看看不同最差范围的平均亏损（ES70 / ES80 / ES90 / ES95）</summary>
+              <table className="data">
+                <thead>
+                  <tr>
+                    <th>展示范围</th>
+                    <th>记号</th>
+                    <th>这些时段平均结果</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {[30, 20, 10, 5].map((p) => (
+                    <tr key={p}>
+                      <td>最差 {p}%</td>
+                      <td className="mono">ES{100 - p}</td>
+                      <td>{esText(ev.tails[p])}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </details>
+          </div>
+
           <div className="card" data-testid="distribution-card">
             <div className="card-title">
-              <h2>4. 历史上，这笔钱会怎样？</h2>
+              <h2>5. 历史上，这笔钱会怎样？</h2>
               <span className="pill neutral">投入 ¥{formatYuanInt(invest)} · 持有 {horizonNumber} 个交易日</span>
             </div>
 
@@ -705,109 +731,10 @@ function SingleStockView({ symbol, name, asOf, versionId, researchRisk, active, 
                   {`在 ${dist.n} 段历史行情里，持有 ${horizonNumber} 个交易日后：赚钱 ${dist.profitCount} 次（${formatPercentRat(dist.profitRatio)}），持平 ${dist.flatCount} 次（${formatPercentRat(dist.flatRatio)}），亏钱 ${dist.lossCount} 次（${formatPercentRat(dist.lossRatio)}）。${avgLossText}`}
                 </p>
 
-                <PortfolioHistogram
-                  hist={ev.histogram}
-                  thresholdRat={dRat}
-                />
+                <PortfolioHistogram hist={ev.histogram} />
 
-                <div className="pf-q-grid">
-                  <div className="pf-q" data-testid="threshold-q">
-                    <div className="pf-q-label">亏到什么程度，你会在意？</div>
-                    <div className="pf-choice-row">
-                      {LOSS_CHOICES.map((c) => (
-                        <button
-                          key={c.value}
-                          type="button"
-                          className={`pf-choice ${lossMode === c.value ? "active" : ""}`}
-                          onClick={() => setLossMode(c.value)}
-                        >
-                          {c.label}
-                        </button>
-                      ))}
-                    </div>
-                    {lossMode === "custom" ? (
-                      <label className="field" style={{ marginTop: 8 }}>
-                        你在意的亏损金额（元）
-                        <input
-                          type="text"
-                          inputMode="numeric"
-                          autoComplete="off"
-                          placeholder="例如 4000"
-                          value={customLoss}
-                          onChange={(e) => setCustomLoss(e.target.value)}
-                        />
-                        {lossFieldError && <span className="pf-field-error">{lossFieldError}</span>}
-                      </label>
-                    ) : (
-                      <div className="muted small" style={{ marginTop: 8 }}>
-                        按本次投入金额 ¥{formatYuanInt(invest)} 的 {lossMode}% 计算：亏损线 ={" "}
-                        <strong>{dRat ? formatMoneyRat(dRat) : "—"}</strong>。
-                      </div>
-                    )}
-                    {lossMode === "custom" && dRat && (
-                      <div className="muted small" style={{ marginTop: 8 }}>
-                        你在意的亏损线是 <strong>{formatMoneyRat(dRat)}</strong>（固定金额，不随投入金额变化）。
-                      </div>
-                    )}
-                    <div className="pf-answer" data-testid="frequency-answer">
-                      {lossFieldError ? (
-                        "请先填一个大于 0 的整数金额（元）。"
-                      ) : exceedsPrincipal ? (
-                        `这个金额超过了本次投入本金 ¥${formatYuanInt(invest)}，亏损最多不会超过本金，超出本次本金范围。`
-                      ) : freq && freq.count === 0 ? (
-                        `0 / ${dist.n}，历史样本中未观察到亏了至少 ${formatMoneyRat(dRat)} 的情况。`
-                      ) : freq ? (
-                        `在 ${dist.n} 段历史行情里，有 ${freq.count} 段在第 ${horizonNumber} 个交易日结束时亏了至少 ${formatMoneyRat(dRat)}，占 ${formatPercentRat(freq.ratio)}。`
-                      ) : (
-                        "—"
-                      )}
-                    </div>
-                  </div>
-
-                  <div className="pf-q" data-testid="tail-q">
-                    <div className="pf-q-label">你想看最差的多少段行情？</div>
-                    <div className="pf-choice-row">
-                      {TAIL_CHOICES.map((c) => (
-                        <button
-                          key={c.value}
-                          type="button"
-                          className={`pf-choice ${tailPct === c.value ? "active" : ""}`}
-                          onClick={() => setTailPct(c.value)}
-                        >
-                          {c.label}
-                        </button>
-                      ))}
-                    </div>
-                    <div className="pf-answer" data-testid="tail-answer">
-                      如果只看表现最差的 {tailPct}% 时段，这笔钱{esText(ev.tails[tailPct])}。
-                    </div>
-                    <details className="pf-details" data-testid="es-details">
-                      <summary>看看不同最差范围的平均亏损（ES70 / ES80 / ES90 / ES95）</summary>
-                      <table className="data">
-                        <thead>
-                          <tr>
-                            <th>展示范围</th>
-                            <th>记号</th>
-                            <th>这些时段平均结果</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {[30, 20, 10, 5].map((p) => (
-                            <tr key={p}>
-                              <td>最差 {p}%</td>
-                              <td className="mono">ES{100 - p}</td>
-                              <td>{esText(ev.tails[p])}</td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </details>
-                  </div>
-                </div>
-
-                <p className="muted small" style={{ margin: "8px 0 0" }}>
-                  本页按持有期结束时的盈亏统计：如果第 8 天亏了 25%，第 20 天只亏了 3%，按亏 3% 统计；
-                  持有期间一度跌多深，留给以后单独做。历史样本里一次都没发生过的事件显示为「0 / N，历史样本中未观察到」，不代表将来不会发生。
+                <p className="muted small" style={{ margin: "10px 0 0" }}>
+                  只按持有期结束时的盈亏统计，中途一度跌多深不算在内。
                 </p>
               </>
             )}
@@ -815,24 +742,22 @@ function SingleStockView({ symbol, name, asOf, versionId, researchRisk, active, 
 
           <div className="card">
             <div className="card-title">
-              <h2>5. 几句提醒</h2>
+              <h2>6. 几句提醒</h2>
             </div>
             <p style={{ marginTop: 0 }}>
               按过去 {result.rows.length} 次「{HORIZON_LABEL[horizonNumber] || `${horizonNumber} 个交易日`}
-              」的历史表现回测，最差 5% 的情况里，这笔钱{esText(ev.tails[5])}
-              （约为本金的 {formatPercentRat(ev.unitEs)}）。这只是历史上的平均表现，某一次实际可能亏得更多，
-              也无法限制持有过程中可能出现的最深跌幅。
+              」回测，最差 5% 的情况里这笔钱{esText(ev.tails[5])}
+              （约本金的 {formatPercentRat(ev.unitEs)}）。
             </p>
-            <div className="alert warn" style={{ marginBottom: 10 }}>
-              最坏 5% 的平均亏损不代表最多只会亏这么多，某一次实际可能亏得更多。
+            <div className="alert warn" style={{ marginBottom: 12 }}>
+              最坏 5% 的平均亏损不代表最多只会亏这么多，某一次实际可能亏得更多，也限制不了持有过程中的最深跌幅。
               {!limitInfo.disabled && limitInfo.limitYuan === cash
-                ? "参考上限已经用上全部闲钱，单押这一只股票，风险会过于集中。"
+                ? "参考上限已经用上全部闲钱，单押这一只股票，风险过于集中。"
                 : ""}
             </div>
             <ul className="pf-tips">
-              <li>历史表现不代表未来，最坏 5% 的平均亏损也不能保证你最多只亏这么多。</li>
-              <li>它同样不能保证你在持有过程中最多会跌多少，中途的波动可能更大。</li>
-              <li>这里只算现金买入、不加杠杆、不算手续费，也不构成买卖建议。</li>
+              <li>历史表现不代表未来，也不构成买卖建议。</li>
+              <li>只算现金买入、不加杠杆、不算手续费。</li>
             </ul>
             {researchRisk && researchRisk.text && (
               <div className="quote" style={{ marginBottom: 0 }}>

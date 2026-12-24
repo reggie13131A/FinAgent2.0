@@ -20,6 +20,8 @@ class Settings:
     llm_provider: str = field(default_factory=lambda: os.getenv("LLM_PROVIDER", "none"))
     deepseek_api_key: str = field(default_factory=lambda: os.getenv("DEEPSEEK_API_KEY", ""))
     deepseek_base_url: str = field(default_factory=lambda: os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com"))
+    model_timeout_seconds: int = field(default_factory=lambda: max(1, _env_int("MODEL_TIMEOUT_SECONDS", 180)))
+    model_http_retries: int = field(default_factory=lambda: max(0, min(3, _env_int("MODEL_HTTP_RETRIES", 2))))
     deepseek_model: str = field(default_factory=lambda: os.getenv("DEEPSEEK_MODEL", "deepseek-chat"))
     model_config_id: str = field(default_factory=lambda: os.getenv("MODEL_CONFIG_ID", "offline-demo"))
     data_dir: Path = field(default_factory=lambda: Path(os.getenv("DATA_DIR", str(PROJECT_ROOT / "data"))))
@@ -31,6 +33,13 @@ class Settings:
     max_concurrency: int = field(default_factory=lambda: _env_int("MAX_CONCURRENCY", 3))
     app_env: str = field(default_factory=lambda: os.getenv("APP_ENV", "local"))
     data_cache_ttl_hours: int = field(default_factory=lambda: _env_int("DATA_CACHE_TTL_HOURS", 12))
+    bocha_api_key: str = field(default_factory=lambda: os.getenv("BOCHA_API_KEY", ""))
+    bocha_endpoint: str = field(default_factory=lambda: os.getenv("BOCHA_ENDPOINT", "https://api.bochaai.com/v1/web-search"))
+    market_auto_update: bool = field(
+        default_factory=lambda: os.getenv("MARKET_AUTO_UPDATE", "1").strip().lower() not in ("0", "false", "off", "no")
+    )
+    market_update_hour: int = field(default_factory=lambda: _env_int("MARKET_UPDATE_HOUR", 18))
+    market_update_minute: int = field(default_factory=lambda: _env_int("MARKET_UPDATE_MINUTE", 5))
 
     @property
     def database_path(self) -> Path:
@@ -63,6 +72,11 @@ class Settings:
     @property
     def llm_enabled(self) -> bool:
         return self.llm_provider == "deepseek" and bool(self.deepseek_api_key)
+
+    @property
+    def search_enabled(self) -> bool:
+        """公开网页检索（博查）需要服务端 Key；未配置时研究员只能使用已准入材料。"""
+        return bool(self.bocha_api_key)
 
     def ensure_dirs(self) -> None:
         self.data_dir.mkdir(parents=True, exist_ok=True)
