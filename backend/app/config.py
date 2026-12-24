@@ -29,6 +29,8 @@ class Settings:
     budget_deep_model_calls: int = field(default_factory=lambda: _env_int("BUDGET_DEEP_MODEL_CALLS", 24))
     budget_deep_retrieval_calls: int = field(default_factory=lambda: _env_int("BUDGET_DEEP_RETRIEVAL_CALLS", 32))
     max_concurrency: int = field(default_factory=lambda: _env_int("MAX_CONCURRENCY", 3))
+    app_env: str = field(default_factory=lambda: os.getenv("APP_ENV", "local"))
+    data_cache_ttl_hours: int = field(default_factory=lambda: _env_int("DATA_CACHE_TTL_HOURS", 12))
 
     @property
     def database_path(self) -> Path:
@@ -41,6 +43,22 @@ class Settings:
     @property
     def materials_dir(self) -> Path:
         return Path(os.getenv("MATERIALS_DIR", str(self.data_dir / "materials")))
+
+    @property
+    def market_snapshot_path(self) -> Path:
+        """运行时快照：每日批处理产物，优先于随包冻结基线。"""
+        return Path(os.getenv("MARKET_SNAPSHOT_PATH", str(self.data_dir / "market" / "market_v3.csv")))
+
+    @property
+    def market_baseline_snapshot(self) -> Path:
+        """随交付包 vendor 的冻结基线快照（运行时快照缺失时回落到此）。"""
+        default = PROJECT_ROOT / "backend" / "vendor" / "market_regime" / "snapshot" / "market_v3.csv"
+        return Path(os.getenv("MARKET_BASELINE_SNAPSHOT", str(default)))
+
+    @property
+    def market_cache_dir(self) -> Path:
+        """沪深300 行情与交易日历缓存目录。"""
+        return Path(os.getenv("MARKET_CACHE_DIR", str(self.data_dir / "market")))
 
     @property
     def llm_enabled(self) -> bool:

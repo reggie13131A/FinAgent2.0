@@ -462,7 +462,7 @@ button strong, button b { font-weight:400 !important; }
   scrollbar-gutter: stable;
 }
 
-/* 研究档案的五个内容标签共用独立滚动区，档案头部和标签栏保持可见 */
+/* 研究档案的六个内容标签共用独立滚动区，档案头部和标签栏保持可见 */
 .case-tab-scroll {
   max-height: calc(100dvh - 447px);
   overflow-y: auto;

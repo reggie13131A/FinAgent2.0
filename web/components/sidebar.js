@@ -6,6 +6,7 @@ const links = [
   ["/new/coverage", "研报产出", <svg aria-hidden="true" width="20" height="20" viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg"><circle cx="24" cy="24" r="20" stroke="currentColor" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round"/><path fillRule="evenodd" clipRule="evenodd" d="M24 37V44V37Z" fill="none"/><path d="M24 37V44" stroke="currentColor" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round"/><path fillRule="evenodd" clipRule="evenodd" d="M36 24H44H36Z" fill="none"/><path d="M36 24H44" stroke="currentColor" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round"/><path fillRule="evenodd" clipRule="evenodd" d="M4 24H11H4Z" fill="none"/><path d="M4 24H11" stroke="currentColor" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round"/><path fillRule="evenodd" clipRule="evenodd" d="M24 11V4V11Z" fill="none"/><path d="M24 11V4" stroke="currentColor" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round"/></svg>],
   ["/new/verify", "观点验证", "M17 17l5 5 M19 11a8 8 0 1 1-16 0 8 8 0 1 1 16 0 M8 11l2 2 4-4"],
   ["/new/refresh", "更新判断", "M3 4v6h6 M21 20v-6h-6 M3 10a9 9 0 0 1 16-4 M21 14a9 9 0 0 1-16 4"],
+  ["/portfolio", "仓位方案", "M4 7h16v13H4z M9 7V4h6v3 M4 12h16 M10 12v2h4v-2"],
   ["/#archives", "研究档案", "M3 4h18v5H3z M5 9v11h14V9 M10 13h4"],
 ];
 

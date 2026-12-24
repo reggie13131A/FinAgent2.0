@@ -1,0 +1,479 @@
+/* 第四模块：仓位方案。沿用工作台的卡片、排版与深浅主题变量。 */
+.portfolio-page {
+  height: 100%;
+  overflow-y: auto;
+  padding-right: 8px;
+  scrollbar-gutter: stable;
+}
+
+.portfolio-intro {
+  padding: 24px 28px;
+  margin-bottom: 16px;
+}
+
+.portfolio-intro h1 {
+  margin-top: 4px;
+}
+
+.portfolio-intro > p {
+  max-width: 760px;
+  margin: 8px 0 16px;
+  color: var(--muted);
+  line-height: 1.8;
+}
+
+.portfolio-intro-pills,
+.pf-coverage-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+
+.portfolio-picker {
+  display: grid;
+  grid-template-columns: minmax(170px, 0.8fr) minmax(170px, 1fr) minmax(210px, 1fr);
+  gap: 14px 18px;
+  margin-bottom: 16px;
+}
+
+.portfolio-picker .field {
+  margin: 0;
+}
+
+.portfolio-picker-actions {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.pf-mode-tabs,
+.pf-subtabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--wash);
+  margin-bottom: 16px;
+}
+
+.pf-mode-tabs > button,
+.pf-subtabs > button {
+  flex: 1;
+  min-width: 140px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--muted);
+  padding: 11px 16px;
+  cursor: pointer;
+  text-align: center;
+}
+
+.pf-mode-tabs > button strong,
+.pf-subtabs > button strong {
+  display: block;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.pf-mode-tabs > button > span,
+.pf-subtabs > button > span {
+  display: block;
+  margin-top: 3px;
+  font-size: 11px;
+  font-weight: 400;
+}
+
+.pf-mode-tabs > button.active,
+.pf-subtabs > button.active {
+  background: var(--ink);
+  color: var(--bg);
+  border-color: var(--ink);
+}
+
+.pf-const-note {
+  padding: 9px 12px;
+  border-radius: 9px;
+  background: var(--accent-soft);
+  color: var(--ink);
+  font-size: 12px;
+  line-height: 1.6;
+  margin-bottom: 16px;
+}
+
+.pf-research {
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--wash);
+  color: var(--ink);
+  padding: 10px 12px;
+  font-size: 12px;
+  line-height: 1.7;
+  margin-top: 10px;
+}
+
+.pf-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.pf-hint {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.5;
+  margin-top: 5px;
+}
+
+.pf-note {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.6;
+  margin-top: 6px;
+}
+
+.pf-field-error {
+  display: block;
+  color: var(--danger);
+  font-size: 12px;
+  margin-top: 4px;
+}
+
+.pf-hero {
+  padding: 14px 0 4px;
+}
+
+.pf-big {
+  font-size: 32px;
+  line-height: 1.2;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  margin: 6px 0;
+}
+
+.pf-hero-sub {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+.pf-reason {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: var(--wash);
+  border: 1px solid var(--line);
+  line-height: 1.7;
+}
+
+.pf-slider-wrap {
+  position: relative;
+  padding: 18px 0 4px;
+}
+
+.pf-slider {
+  width: 100%;
+  height: 26px;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.pf-slider::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--line-strong);
+}
+
+.pf-slider::-webkit-slider-thumb {
+  appearance: none;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--accent);
+  border: 3px solid var(--panel);
+  box-shadow: 0 0 0 1px var(--accent);
+  margin-top: -7px;
+}
+
+.pf-slider-marker {
+  position: absolute;
+  top: 0;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.pf-slider-marker i {
+  display: block;
+  width: 1px;
+  height: 10px;
+  background: var(--danger);
+  margin: 0 auto;
+}
+
+.pf-slider-marker span {
+  position: absolute;
+  top: -5px;
+  left: 50%;
+  transform: translate(-50%, -100%);
+  white-space: nowrap;
+  color: var(--danger);
+  font-size: 11px;
+}
+
+.pf-loss {
+  color: var(--danger);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.pf-profit {
+  color: var(--ink);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.pf-q-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  margin-top: 14px;
+}
+
+.pf-q {
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--wash);
+}
+
+.pf-q-label {
+  font-size: 14px;
+  font-weight: 600;
+  margin-bottom: 10px;
+}
+
+.pf-choice-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.pf-choice {
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--ink);
+  padding: 6px 12px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.pf-choice.active {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--bg);
+  font-weight: 600;
+}
+
+.pf-answer {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: var(--accent-soft);
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+.pf-details {
+  margin-top: 10px;
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
+}
+
+.pf-details > summary {
+  cursor: pointer;
+  color: var(--ink);
+  font-size: 12px;
+}
+
+.pf-hist-wrap {
+  position: relative;
+  margin-top: 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--wash);
+  padding: 8px 10px 2px;
+}
+
+.pf-hist-svg {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+
+.pf-hist-tip {
+  margin: 4px 0 8px;
+  background: var(--panel);
+  color: var(--ink);
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  padding: 8px 10px;
+  font-size: 12px;
+  box-shadow: var(--shadow);
+}
+
+.pf-hist-caption {
+  margin: 8px 0 10px;
+}
+
+.pf-table-scroll {
+  overflow-x: auto;
+}
+
+.pf-holdings input {
+  min-width: 92px;
+}
+
+.pf-holdings td:nth-child(2) input,
+.pf-holdings td:nth-child(3) input {
+  width: 100px;
+}
+
+.pf-merge-note {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--wash);
+  border: 1px dashed var(--line-strong);
+  font-size: 12px;
+  line-height: 1.6;
+  margin-top: 8px;
+}
+
+.pf-window-table {
+  font-size: 12px;
+}
+
+.pf-window-table td,
+.pf-window-table th {
+  white-space: nowrap;
+  padding: 7px 8px;
+}
+
+.pf-summary-line {
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.7;
+  margin: 10px 0;
+}
+
+.pf-leader-badge {
+  display: inline-block;
+  margin-top: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--ink);
+  color: var(--bg);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.pf-tips {
+  list-style: none;
+  padding: 0;
+  margin: 8px 0;
+  display: grid;
+  gap: 8px;
+}
+
+.pf-tips li {
+  position: relative;
+  padding: 8px 10px 8px 28px;
+  border-radius: 8px;
+  background: var(--wash);
+  border: 1px solid var(--line);
+  font-size: 13px;
+  line-height: 1.65;
+}
+
+.pf-tips li::before {
+  content: "→";
+  position: absolute;
+  left: 10px;
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.pf-quote {
+  border-left: 3px solid var(--ink);
+  padding: 10px 14px;
+  background: var(--wash);
+  border-radius: 0 10px 10px 0;
+  font-size: 14px;
+  line-height: 1.8;
+  margin: 10px 0 14px;
+}
+
+.pf-detail-box {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--wash);
+  padding: 12px;
+  margin: 8px 0 14px;
+}
+
+.pf-unknown {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.pf-link-btn {
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+}
+
+@media (max-width: 1100px) {
+  .portfolio-page {
+    height: auto;
+    overflow: visible;
+    padding-right: 0;
+  }
+  .pf-grid,
+  .portfolio-picker {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 850px) {
+  .pf-q-grid {
+    grid-template-columns: 1fr;
+  }
+  .pf-mode-tabs,
+  .pf-subtabs {
+    flex-direction: column;
+  }
+  .pf-mode-tabs > button,
+  .pf-subtabs > button {
+    width: 100%;
+    min-width: 0;
+  }
+  .portfolio-intro {
+    padding: 20px 18px;
+  }
+}

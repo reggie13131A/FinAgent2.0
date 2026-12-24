@@ -78,6 +78,104 @@ class ResearchOutcome:
 # ---------------------------------------------------------------------------
 
 
+def data_records_to_domain(records: list[Any], brief: Any) -> tuple[list[Source], list[Evidence], list[Variable]]:
+    """标准化数据记录 → Source/Evidence/Variable（只做转换，不做准入与落库）。
+
+    collect 阶段预取与 investigate 阶段工具取数共用同一转换，保证口径一致。
+    """
+    from decimal import Decimal
+
+    from .domain.schemas import Locator
+
+    groups: dict[str, list[Any]] = {}
+    for r in records:
+        if r.dataset.startswith("financial"):
+            key = f"{r.dataset}|{r.period}"
+        else:
+            # 缺披露日期的公告单独成组，避免同来源其他公告的日期使其误过准入
+            key = "announcement|known" if r.disclosed_at is not None else "announcement|unknown"
+        groups.setdefault(key, []).append(r)
+
+    sources: dict[str, Source] = {}
+    evidences: list[Evidence] = []
+    variables: list[Variable] = []
+    for items in groups.values():
+        first = items[0]
+        is_fin = first.dataset.startswith("financial")
+        statement = first.locator.get("table", "")
+        if is_fin:
+            source_id = f"SRC-AK-{first.dataset}-{first.symbol}-{first.period}"
+            title = f"{brief.subject.name} {first.period} {statement}（东方财富）"
+            publisher = "东方财富（经 akshare 获取）"
+            doc_type = "financial_statement"
+        else:
+            source_id = f"SRC-AK-ANN-{first.symbol}" + ("" if first.disclosed_at is not None else "-UNKNOWN")
+            title = f"{brief.subject.name} 公告列表（巨潮资讯）"
+            publisher = "巨潮资讯（经 akshare 获取）"
+            doc_type = "announcement"
+        disclosed_values = [r.disclosed_at for r in items if r.disclosed_at is not None]
+        disclosed = min(disclosed_values) if disclosed_values else None
+        sources[source_id] = Source(
+            source_id=source_id,
+            publisher=publisher,
+            origin_id=source_id,
+            title=title,
+            doc_type=doc_type,
+            doc_version="v1",
+            disclosed_at=disclosed,
+            first_public_at=disclosed,
+            retrieved_at=first.fetched_at,
+            url=first.url,
+            simulated=False,
+        )
+        statement_code = {"financial_income": "I", "financial_balance": "B", "financial_cash": "C"}.get(first.dataset, "F")
+        for seq, r in enumerate(items, start=1):
+            period_key = (r.period or "UNKNOWN").replace("-", "")
+            if is_fin:
+                eid = f"EVD-AK-{r.symbol}-{period_key}-{statement_code}{seq:02d}"
+            else:
+                suffix = (r.raw_hash or r.record_id.removeprefix("AK-"))[:6].upper()
+                eid = f"EVD-AK-{r.symbol}-ANN-{period_key}-{suffix}"
+            evidences.append(
+                Evidence(
+                    evidence_id=eid,
+                    source_id=source_id,
+                    company=brief.subject.ticker,
+                    quote=r.text,
+                    locator=Locator(
+                        locator_type="api_field",
+                        table=r.locator.get("table"),
+                        field=r.metric or r.label,
+                        record_key=r.record_id,
+                        quote=r.text,
+                    ),
+                    available_at=r.available_at,
+                    period=r.period,
+                    metric=r.metric,
+                    unit=r.unit or None,
+                    revision=r.revision,
+                    source_version_note=r.time_assumption or "",
+                )
+            )
+            if r.variable_key and r.value is not None:
+                period = r.period or ""
+                variables.append(
+                    Variable(
+                        variable_key=r.variable_key,
+                        value=Decimal(r.value),
+                        unit=r.unit,
+                        currency="CNY",
+                        period=period or None,
+                        period_type="annual" if period.endswith("12-31") else "cumulative",
+                        value_type="actual",
+                        source_evidence_id=eid,
+                        revision=r.revision,
+                        label=r.label,
+                    )
+                )
+    return list(sources.values()), evidences, variables
+
+
 class Toolbox:
     """研究员可用的只读工具集合。所有访问都经过授权快照与预算。"""
 
@@ -93,6 +191,7 @@ class Toolbox:
         variables: list[Variable],
         sources_by_id: dict[str, Source],
         search_fail: bool = False,
+        data_service: Any = None,
     ):
         self.store = store
         self.run_id = run_id
@@ -100,12 +199,15 @@ class Toolbox:
         self.brief = brief
         self.budget_id = budget_id
         self.admitted = {e.evidence_id: e for e in admitted}
+        self.rejected = {e.evidence_id: e for e in candidates if e.admission_status == "rejected"}
         self.candidates = candidates
         self.variables = variables
         self.sources_by_id = sources_by_id
         self.search_fail = search_fail
+        self.data_service = data_service
         self.search_log: list[dict[str, Any]] = []
         self._search_cache: dict[str, dict[str, Any]] = {}
+        self._fetch_cache: dict[tuple[str, int], dict[str, Any]] = {}
 
     # -- search_sources -----------------------------------------------------
     def search_sources(self, query: str) -> dict[str, Any]:
@@ -178,6 +280,110 @@ class Toolbox:
             return card.to_dict()
         except FileNotFoundError:
             return {"error": f"方法卡 {skill_id} 不存在"}
+
+    # -- 真实数据源：财务三表与公告（tool sets，共用准入门禁） -----------------
+    def _reserve_retrieval(self, fingerprint: str) -> None:
+        if not self.store.reserve_budget(self.budget_id, "retrieval", 1):
+            raise BudgetExceeded("检索预算已用尽")
+        self.store.log_usage(self.run_id, "investigate", "retrieval", input_fingerprint=fingerprint, amount=1, status="ok")
+
+    def _ingest_records(self, records: list[Any]) -> dict[str, Any]:
+        """把标准化数据记录转为 source/evidence/variable，走与上传材料相同的准入门禁。
+
+        已准入的证据直接并入本次授权快照，可在论断中引用；未准入的写入 rejected 并说明原因。
+        """
+        from .domain.admission import AdmissionContext, admit_evidence
+
+        sources_list, evidences, variables = data_records_to_domain(records, self.brief)
+        new_sources = {s.source_id: s for s in sources_list}
+        record_evidence = {ev.locator.record_key: ev.evidence_id for ev in evidences if ev.locator.record_key}
+
+        ctx = AdmissionContext(subject=self.brief.subject, as_of=self.brief.as_of)
+        outcome = admit_evidence(evidences, new_sources, ctx)
+        for src in new_sources.values():
+            self.store.upsert_source(self.case_id, src.model_dump(mode="json"))
+            self.sources_by_id[src.source_id] = src
+        admitted_ids: list[str] = []
+        for ev in outcome.admitted:
+            self.store.upsert_evidence(self.case_id, self.run_id, ev.model_dump(mode="json"))
+            if ev.evidence_id not in self.admitted:
+                self.candidates.append(ev)
+            self.admitted[ev.evidence_id] = ev
+            admitted_ids.append(ev.evidence_id)
+        for ev in outcome.rejected:
+            self.store.upsert_evidence(self.case_id, self.run_id, ev.model_dump(mode="json"))
+            self.rejected[ev.evidence_id] = ev
+        existing_vars = {(v.variable_key, v.period, v.source_evidence_id) for v in self.variables}
+        self.variables.extend(
+            v for v in variables if (v.variable_key, v.period, v.source_evidence_id) not in existing_vars
+        )
+        return {
+            "records": len(records),
+            "admitted": len(admitted_ids),
+            "rejected": len(outcome.rejected),
+            "rejected_reasons": sorted({ev.admission_reason for ev in outcome.rejected})[:5],
+            "items": [
+                {
+                    "evidence_id": record_evidence[r.record_id],
+                    "period": r.period,
+                    "label": r.label,
+                    "value": r.value,
+                    "unit": r.unit,
+                    "variable_key": r.variable_key,
+                    "available_at": r.available_at.isoformat(),
+                    "text": r.text,
+                    "url": r.url,
+                }
+                for r in records
+                if record_evidence.get(r.record_id) in self.admitted
+            ][:80],
+        }
+
+    def fetch_financials(self, periods: int = 4) -> dict[str, Any]:
+        """从真实数据源获取公司财务三表（东财，经 akshare），自动准入后可引用。"""
+        if self.brief.subject.market == "DEMO":
+            return {"error": "DEMO 演示公司不使用真实数据源"}
+        if self.data_service is None:
+            return {"error": "数据服务未配置"}
+        cache_key = ("financials", periods)
+        if cache_key in self._fetch_cache:
+            return self._fetch_cache[cache_key]
+        self._reserve_retrieval(f"financials:{self.brief.subject.ticker}:{periods}")
+        try:
+            records = self.data_service.financials(self.brief.subject.ticker, periods=periods)
+        except Exception as exc:
+            result = {"error": f"真实财务数据获取失败：{exc}", "admitted": 0}
+            self._fetch_cache[cache_key] = result
+            return result
+        result = self._ingest_records(records)
+        result["kind"] = "financials"
+        self._fetch_cache[cache_key] = result
+        return result
+
+    def fetch_announcements(self, days: int = 90) -> dict[str, Any]:
+        """从巨潮资讯获取个股公告题录（含公告日期与原文链接），自动准入后可引用。"""
+        if self.brief.subject.market == "DEMO":
+            return {"error": "DEMO 演示公司不使用真实数据源"}
+        if self.data_service is None:
+            return {"error": "数据服务未配置"}
+        cache_key = ("announcements", days)
+        if cache_key in self._fetch_cache:
+            return self._fetch_cache[cache_key]
+        self._reserve_retrieval(f"announcements:{self.brief.subject.ticker}:{days}")
+        try:
+            records = self.data_service.announcements(self.brief.subject.ticker, days=days)
+        except Exception as exc:
+            result = {"error": f"公告获取失败：{exc}", "admitted": 0}
+            self._fetch_cache[cache_key] = result
+            return result
+        if not records:
+            result = {"kind": "announcement", "records": 0, "admitted": 0, "items": [], "note": "该区间未取到公告（未查到，不等于不存在）"}
+            self._fetch_cache[cache_key] = result
+            return result
+        result = self._ingest_records(records)
+        result["kind"] = "announcement"
+        self._fetch_cache[cache_key] = result
+        return result
 
 
 # ---------------------------------------------------------------------------
@@ -518,6 +724,10 @@ SYSTEM_PROMPT = """你是投研工作台的研究员。只能通过给定工具�
 严格遵守当前方法卡与用户给出的必答任务。所有事实论断必须给出已准入证据 ID，摘要必须能回到原文。
 情景、用户假设与已披露事实必须分开表述；缺少输入时写入 gaps，不得自行填补计算结果。
 工具调用从简：优先 lookup_financials 与 read_evidence；search_sources 只检索必要关键词（通常 1-2 次），不要重复检索同一关键词。
+真实公司（market 不是 DEMO）且缺少三表/公告证据时，先各调用一次 fetch_financials 与 fetch_announcements 获取真实数据；
+它们返回的记录已自动准入并生成财务变量，可直接引用其中的 evidence_id，无需再用 candidate_variables 重复登记；
+同一类数据在整个研究轮次只取一次，优先复用已返回结果，不要通过修改 periods 或 days 重复抓取；
+获取失败时把失败原因写入 gaps（kind=tool_failure 或 service_limited），不得编造数字。
 claims[].text 只写自然语言的事实/推断陈述，不要写入证据 ID、来源 ID、字段名、证券代码等元数据（这些放在 support_evidence_ids 等字段里）。
 最终只输出一个 JSON 对象（FindingBatch），只允许以下字段，禁止添加任何额外字段：
 task_id,
@@ -585,11 +795,27 @@ class DeepSeekResearcher:
             """读取一张研究方法卡。"""
             return json.dumps(tb.read_method(skill_id), ensure_ascii=False)
 
+        def fetch_financials(periods: int = 4) -> str:
+            """获取真实财务三表（利润表/资产负债表/现金流量表，按报告期），返回已准入证据 ID 与数值。"""
+            try:
+                return json.dumps(tb.fetch_financials(periods), ensure_ascii=False, default=str)
+            except Exception as exc:
+                return json.dumps({"error": str(exc)}, ensure_ascii=False)
+
+        def fetch_announcements(days: int = 90) -> str:
+            """获取真实公告题录（标题、公告日期、原文链接），返回已准入证据 ID。"""
+            try:
+                return json.dumps(tb.fetch_announcements(days), ensure_ascii=False, default=str)
+            except Exception as exc:
+                return json.dumps({"error": str(exc)}, ensure_ascii=False)
+
         return [
             StructuredTool.from_function(search_sources, name="search_sources", description="检索本次授权材料，返回证据 ID 与有限摘要"),
             StructuredTool.from_function(read_evidence, name="read_evidence", description="读取一条已准入证据的原文与定位"),
             StructuredTool.from_function(lookup_financials, name="lookup_financials", description="查询结构化财务变量"),
             StructuredTool.from_function(read_method, name="read_method", description="读取一张研究方法卡"),
+            StructuredTool.from_function(fetch_financials, name="fetch_financials", description="真实公司：获取财务三表（东财，含披露日期），返回已准入证据与数值"),
+            StructuredTool.from_function(fetch_announcements, name="fetch_announcements", description="真实公司：获取公告题录（巨潮，含公告日期与原文链接）"),
         ]
 
     def _reserve_model_call(self, node: str, fingerprint: str) -> None:

@@ -1,0 +1,15 @@
+[build-system]
+requires = ["setuptools>=65"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "market-engine-v3"
+version = "3.0.0"
+requires-python = ">=3.11"
+dependencies = ["pandas>=2.3,<3", "numpy>=2.2,<3", "scikit-learn>=1.9,<2"]
+
+[project.optional-dependencies]
+sina = ["akshare==1.20.88"]
+
+[tool.setuptools.packages.find]
+include = ["market_engine*", "market_regime*"]

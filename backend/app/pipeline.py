@@ -87,6 +87,7 @@ class Runtime:
     researcher_factory: Callable[[Settings, Brief], tuple[Any | None, str | None]] | None = None
     search_fail: bool = False
     known_companies: dict[str, str] = field(default_factory=dict)
+    data_service: Any = None
 
     def __post_init__(self) -> None:
         if self.quant_port is None:
@@ -94,6 +95,10 @@ class Runtime:
         if self.fixtures is None:
             self.fixtures = load_fixtures(self.settings.fixtures_path)
         self.known_companies = known_companies(self.fixtures)
+        if self.data_service is None:
+            from .data_layer import DataService
+
+            self.data_service = DataService(self.store, ttl_hours=self.settings.data_cache_ttl_hours)
 
 
 def _now() -> datetime:
@@ -452,6 +457,35 @@ def node_collect(rt: Runtime, state: dict[str, Any]) -> dict[str, Any]:
         collected_before.append(mid)
         new_evidence_ids.extend(e.evidence_id for e in evs)
 
+    # 真实公司：自动获取财务三表与公告（DEMO 只用虚构材料；refresh 复用父证据不重新取数）
+    if brief.subject.market != "DEMO" and parent is None and rt.data_service is not None and (rt.settings.llm_enabled or brief.collect_only):
+        from .research import data_records_to_domain
+
+        for kind in ("financials", "announcement"):
+            marker = f"auto:{kind}"
+            if marker in collected_before:
+                continue
+            if not store.reserve_budget(brief.budget_id, "retrieval", 1):
+                material_errors.append({"material_id": marker, "error": "检索预算不足，未能自动获取数据源"})
+                continue
+            store.log_usage(run_id, "collect", "retrieval", input_fingerprint=marker, amount=1, status="ok")
+            try:
+                if kind == "financials":
+                    auto_records = rt.data_service.financials(brief.subject.ticker)
+                else:
+                    auto_records = rt.data_service.announcements(brief.subject.ticker)
+                auto_sources, auto_evidence, auto_vars = data_records_to_domain(auto_records, brief)
+            except Exception as exc:
+                # 数据源失败只登记缺口，不阻断用户上传材料的准入
+                material_errors.append({"material_id": marker, "error": f"{type(exc).__name__}: {exc}"})
+                continue
+            for src in auto_sources:
+                sources_by_id[src.source_id] = src
+            candidate_evidence.extend(auto_evidence)
+            candidate_vars.extend(auto_vars)
+            new_evidence_ids.extend(e.evidence_id for e in auto_evidence)
+            collected_before.append(marker)
+
     # 准入检查（身份 → 当时可知 → 版本可用 → 可定位 → 独立性 → 口径）
     ctx = _admission_ctx(rt, brief)
     outcome = admit_evidence(candidate_evidence, sources_by_id, ctx)
@@ -481,6 +515,7 @@ def node_collect(rt: Runtime, state: dict[str, Any]) -> dict[str, Any]:
         "version_notes": outcome.version_notes,
         "new_evidence_ids": new_evidence_ids,
         "collected_material_ids": collected_before,
+        "variables": [v.model_dump(mode="json") for v in resolution.accepted],
         "variable_conflicts": resolution.conflicts,
         "variable_notes": resolution.notes,
         "exclusion_notes": exclusion_notes,
@@ -655,15 +690,8 @@ def node_investigate(rt: Runtime, state: dict[str, Any]) -> dict[str, Any]:
             research_admitted = admitted
     tasks = [TASKS[t] for t in task_ids if t in TASKS]
 
-    # 变量候选：本轮全部准入变量（供 lookup_financials）
-    all_vars: list[Variable] = []
-    for mid in collect.get("collected_material_ids", []):
-        try:
-            rec = _records_for_material(rt, mid, brief)
-        except Exception:
-            rec = None
-        if rec:
-            all_vars.extend(rec[2])
+    # 变量候选：collect 已完成准入与口径解析，直接复用（含自动预取的三表变量）
+    all_vars: list[Variable] = [Variable.model_validate(v) for v in collect.get("variables", [])]
     if parent is not None:
         for v in parent.variables:
             if v.provenance == "evidence":
@@ -680,12 +708,29 @@ def node_investigate(rt: Runtime, state: dict[str, Any]) -> dict[str, Any]:
         variables=all_vars,
         sources_by_id=sources_by_id,
         search_fail=rt.search_fail,
+        data_service=rt.data_service,
     )
 
     if isinstance(researcher, type):
         # 真实模型研究员由工厂返回类，需要按本次运行的工具箱与预算实例化
         researcher = researcher(rt.settings, store, run_id, brief.budget_id, toolbox)
     outcome = researcher.run(tasks, toolbox)
+
+    # 工具在 investigate 期间新准入的证据必须进入同一授权快照，供论断核验、引用与最终版本使用
+    admitted_ids = {e.evidence_id for e in admitted}
+    for ev in toolbox.admitted.values():
+        if ev.evidence_id not in admitted_ids:
+            admitted.append(ev)
+            admitted_ids.add(ev.evidence_id)
+    rejected_ids = {e.evidence_id for e in rejected}
+    for ev in toolbox.rejected.values():
+        if ev.evidence_id not in rejected_ids:
+            rejected.append(ev)
+            rejected_ids.add(ev.evidence_id)
+    collect["admitted"] = [e.model_dump(mode="json") for e in admitted]
+    collect["rejected"] = [e.model_dump(mode="json") for e in rejected]
+    store.put_scratch(run_id, "collect", collect)
+
     findings = FindingsRecord(
         findings_id=findings_id,
         run_id=run_id,
@@ -699,7 +744,7 @@ def node_investigate(rt: Runtime, state: dict[str, Any]) -> dict[str, Any]:
     new_claims, claim_diags = apply_claim_verification(findings, admitted, run_id)
     claims = [Claim.model_validate(c) for c in new_claims]
     hypotheses: list[Hypothesis] = []
-    candidate_vars: list[Variable] = []
+    candidate_vars: list[Variable] = list(toolbox.variables)
     gaps: list[Gap] = []
     next_checks: list[NextCheck] = []
     counter_queries: list[dict[str, Any]] = []
@@ -1696,6 +1741,16 @@ def _build_blocks(
             answer = (
                 f"无法给出有效预测：{missing_reason('CALC-SCN-PROFIT')}。基期来源已被排除，依赖它的变量、计算、风险与旧结论已撤销；"
                 "本版本不保留被撤销的预测数字。用户假设仍作为情景输入保留，但不构成有效预测。"
+            )
+        elif verified_claims:
+            # 非量本利类问题：用已核验论断直接回答，并明确未做情景测算的原因
+            cited = []
+            for c in verified_claims[:5]:
+                markers = "".join(f"{{e:{eid}}}" for eid in c.support_evidence_ids[:2])
+                cited.append(f"{c.text}{markers}")
+            answer = (
+                "基于已披露事实的回答：" + "；".join(cited) + "。"
+                f"未给出量本利情景测算：{missing_reason('CALC-SCN-PROFIT')}；其余未证实事项见缺口清单。"
             )
         else:
             answer = f"现有证据不足以完成该验证：{missing_reason('CALC-SCN-PROFIT')}，详见缺口清单。"

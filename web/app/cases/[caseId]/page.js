@@ -5,10 +5,12 @@ import { useParams, useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { api, downloadExport } from "../../../lib/api";
 import { BlockCard, CalcDrawer, ChartBars, EvidenceDrawer, ResearchStatusPill, StatusPill } from "../../../components/ui";
+import PortfolioPanel from "../../../components/PortfolioPanel";
 
 const TABS = [
   { id: "card", label: "验证卡" },
   { id: "report", label: "报告章节" },
+  { id: "portfolio", label: "仓位方案" },
   { id: "diff", label: "版本对比" },
   { id: "export", label: "导出与追问" },
   { id: "evidence", label: "证据索引" },
@@ -193,6 +195,13 @@ export default function CasePage() {
   const isDemo = view.subject.market === "DEMO";
   const offline = view.model_config_id === "offline-demo";
   const nonChapterBlocks = (view.blocks || []).filter((b) => b.kind !== "chapter");
+  const researchRisk = view.decision?.risk || (() => {
+    const notes = view.research_record?.exclusion_notes || [];
+    if (notes.some((text) => /盈利仍稳定|利润下滑后|盈利下滑后|盈利仍良好/.test(text))) return "stable";
+    if (notes.some((text) => /高波动/.test(text))) return "high";
+    if (notes.some((text) => /下滑|恶化|承压|转亏/.test(text))) return "pressure";
+    return null;
+  })();
 
   return (
     <div>
@@ -625,6 +634,17 @@ export default function CasePage() {
             )}
           </div>
         </div>
+      )}
+
+      {/* ------------------------------ 仓位方案 ------------------------------ */}
+      {tab === "portfolio" && (
+        <PortfolioPanel
+          symbol={view.subject.ticker}
+          name={view.subject.name}
+          asOf={view.as_of}
+          versionId={view.version_id}
+          researchRisk={researchRisk}
+        />
       )}
 
       {/* ------------------------------ 证据索引 ------------------------------ */}

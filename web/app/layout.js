@@ -1,6 +1,7 @@
 import "./globals.css";
 import "./studio.css";
 import "./sidebar.css";
+import "./portfolio.css";
 
 import Nav from "../components/nav";
 

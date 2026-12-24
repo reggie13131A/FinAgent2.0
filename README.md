@@ -13,7 +13,8 @@
 │  │  ├─ config.py                 # 环境变量配置（启动时读取项目根 .env）
 │  │  ├─ domain/                   # schemas、finance（Decimal 计算）、admission（准入）、review（审查规则）
 │  │  ├─ quant.py                  # 量化端口契约（QuantRequest/QuantResult/Provenance），默认 DisabledQuant
-│  │  ├─ store.py                  # SQLite：六张业务表 + 辅助表（materials/idempotency/budgets/usage_log/run_scratch/side_effects）
+│  │  ├─ store.py                  # SQLite：业务表 + datasets/records/record_cache/fetch_log + 运行辅助表
+│  │  ├─ data_layer.py             # DataRecord 标准记录、DataService、TTL 缓存与抓取留痕
 │  │  ├─ use_cases.py              # 三入口校验、任务目录、Brief 构建
 │  │  ├─ skills/                   # 方法卡（含 price_transmission 行业调价专用卡）
 │  │  ├─ research.py               # 工具箱（预算/超时/缓存）、DemoResearcher、DeepSeekResearcher、create_researcher
@@ -23,16 +24,26 @@
 │  │  ├─ skill24.py                # Skill 2.4 核心接入：快照 → registry.yaml / sources.yaml，正式交付真实门禁
 │  │  ├─ skill_charts.py           # 图表生成：调用 skill charts.py，从快照数据生成并嵌入 Word（B26/B27）
 │  │  ├─ skill_model.py            # 三表模型：五表联动工作簿 + 缓存值注入 + skill verify 复核（B28）
-│  │  └─ adapters/                 # 材料上传解析（txt/md/csv/json/pdf）、LLM 客户端
-│  ├─ tests/                       # 37 个测试（领域、研究员工厂、Skill 2.4 门禁/图表/三表模型、验收样本 A/B、T01–T14）
+│  │  ├─ portfolio.py              # 第四阶段 V0.2/V0.3：共同收益矩阵、精确尾部权重、持仓贡献与归因
+│  │  ├─ disclosures.py            # 第四阶段 V0.4：披露筛选（截止日可用、禁止回填、next_trading_day_open）、方案构造与一层精确穿透
+│  │  ├─ risk.py / position.py     # 第四阶段 V0.1：单股历史模拟风险与参考上限（保留接口）
+│  │  └─ adapters/                 # 材料解析、LLM、东财三表/巨潮公告（akshare）、腾讯行情与 DEMO 夹具
+│  ├─ tests/                       # 89 个测试（领域、数据层、研究员工厂、Skill 2.4、样本 A/B、T01–T14、第四阶段后端）
 │  ├─ requirements.txt / requirements.lock
 │  └─ pytest.ini
 ├─ skills2.4/skills2.0/            # 用户提供的 Skill 2.4（yanbao-writer v2.4）：SKILL.md、references、scripts
-├─ web/                            # Next.js 15 App Router 工作台
-│  ├─ app/                         # 首页、/new/verify、/new/coverage、/new/refresh、/runs/[runId]、/cases/[caseId]
-│  ├─ components/ui.js             # 状态标签、区块卡、图表、证据抽屉、计算抽屉
-│  └─ lib/api.js                   # API 封装与 SSE 解析
+├─ web/                            # Next.js 15 App Router 工作台（采用用户改写的 web2.0 界面）
+│  ├─ app/                         # 首页、三入口、/portfolio、/runs/[runId]、/cases/[caseId]
+│  │  │                            # 另有 /workspace（=研报产出）、/about、/privacy、/profile、/settings、/contact/*
+│  │  ├─ globals.css / studio.css / sidebar.css / portfolio.css / about.css   # 统一深浅主题、向导、侧栏与仓位方案样式
+│  │  ├─ components/nav.js         # 顶栏导航、悬停面板、深浅主题切换（localStorage 持久化 + 防闪烁脚本）
+│  │  ├─ components/sidebar.js     # 可折叠图标侧栏（分析导航 / 用户 / 设置）
+│  │  ├─ components/progress.js    # 研报产出五步向导条（rail + 大标题）
+│  │  ├─ components/ui.js          # 状态标签、区块卡、图表、证据抽屉、计算抽屉
+│  │  ├─ components/Portfolio*.js / AccountPortfolio.js / PlanCompare.js  # 单股、账户、穿透与方案比较
+│  │  └─ lib/api.js + portfolioMath.js  # API/SSE 与 BigInt 有理数组合计算引擎
 ├─ fixtures/demo_materials.json    # DEMO 虚构材料（甲公司 DEMO01、乙公司 DEMO02）
+├─ fixtures/fund_disclosures.json  # 演示基金披露（模拟）：两个报告期、研究日后修订版、行业映射（非真实披露）
 ├─ .env.example
 └─ README.md
 ```
@@ -51,7 +62,7 @@ python -m venv .venv
 ./.venv/Scripts/python.exe -m pip install -r requirements.txt   # 不激活时也可直接用 venv 内解释器
 ```
 
-已锁定的版本清单见 `backend/requirements.lock`（由当前 `.venv` 导出）。依赖含 `numpy`、`matplotlib`（图表生成）、`openpyxl`（三表模型工作簿）、`PyYAML`（registry/sources 台账）。
+已锁定的版本清单见 `backend/requirements.lock`（由当前 `.venv` 导出）。依赖含 `akshare`（真实三表/公告题录 + 沪深300 行情与日历）、`pandas`/`numpy`/`scikit-learn`/`scipy`（大盘量化引擎）、`matplotlib`（图表生成）、`openpyxl`（三表模型工作簿）、`PyYAML`（registry/sources 台账）。引擎交付包声明 `pandas<3`，本机 3.1.2 实测自检与重算逐字节一致，故不锁上限。
 
 ```bash
 # 前端
@@ -75,10 +86,46 @@ shortcut login        # 需用户在本机浏览器完成 Shortcut 账号登录�
 | `DEEPSEEK_MODEL` | `deepseek-flash` | 模型名（实测可用：`deepseek-flash`、`deepseek-v4-pro`） |
 | `MODEL_CONFIG_ID` | `deepseek-flash` | 写入真实公司快照，便于追溯模型配置（DEMO 快照固定为 `offline-demo`） |
 | `DATA_DIR` | 项目根 `data/` | SQLite、检查点、上传材料与导出物所在目录 |
+| `DATA_CACHE_TTL_HOURS` | `12` | 财务三表与公告题录的 SQLite 缓存时长；同一 run 内相同工具参数直接复用结果 |
+| `MARKET_SNAPSHOT_PATH` | `backend/vendor/market_regime/snapshot/market_v3.csv` | 大盘量化（沪深300）历史回放快照；默认使用随交付包 vendor 的冻结快照 |
 | `BUDGET_*` | standard 12/16、deep 24/32 | 模型调用与检索调用上限 |
 | `MAX_CONCURRENCY` | `3` | 预留配置；首版后台线程池固定 2 个工作线程 |
 
 前端如需修改后端地址，在 `web/.env.local` 写 `NEXT_PUBLIC_API_BASE=http://127.0.0.1:8000`。
+
+### 大盘量化（沪深300 历史回放 + 收盘后引擎）
+
+交付包 v3.0.0 原样 vendor，算法与因子口径未改动：
+
+- `backend/vendor/market_regime/` — 只读回放模块 + 冻结基线快照 `snapshot/market_v3.csv`（2016-01-04 → 2026-12-22）
+- `backend/vendor/market_engine/` — 收盘后批处理引擎（HMM 按年重拟合、逻辑回归按月重训）+ 交付夹具
+- `backend/app/regime.py` — 适配层：进程内单次加载、时间口径统一、诊断限制透出、快照热重载
+- `backend/app/adapters/csi300.py` — 沪深300 行情与交易日历（akshare 主源 + 腾讯补位与交叉校验）
+- `backend/app/market_snapshot.py` / `market_batch.py` — 批处理与命令行入口
+
+```bash
+# 1) 收盘后更新快照（北京时间 18 点后单实例执行；缺省取最近已收盘交易日）
+cd backend && ./.venv/Scripts/python.exe -m app.market_batch
+./.venv/Scripts/python.exe -m app.market_batch --day 2026-12-23
+
+# 2) 只读查询；as_of 必填，接受日期或带时区时间
+curl "http://127.0.0.1:8000/api/market/regime?as_of=2026-12-23"
+```
+
+**数据源分工（互补，不互相污染）**
+
+| 来源 | 覆盖 | 角色 |
+| --- | --- | --- |
+| akshare `index_zh_daily_sina` | 沪深300 2002-01-04 起，含 high/low/close | 历史全量主源 |
+| 腾讯指数日线 | 仅回溯到 2005-04-08 | 近期补位 + 交叉校验，不能独立满足 2005-01-04 预热 |
+
+akshare 失败时用「本地行情缓存 + 腾讯补齐缺失交易日」继续生成；两者在重叠日收盘价相对偏差超过 1bp 时**直接抛冲突拒绝出快照**，不静默择一。批处理失败一律保留上一版快照（引擎原子替换 + 拒绝回滚）。
+
+**快照两层**：运行时快照 `data/market/market_v3.csv`（批处理产物）优先，缺失时回落到随包冻结基线；`snapshot.snapshot_source` 标明 `runtime` / `baseline`，文件变化自动热重载，无需重启服务。
+
+返回要点：`status`（`ok` / `stale` / `no_data`）、`requested_as_of` 与 `actual_as_of`（非交易日会回退，调用方必须展示实际可用日）、`fallback_used`、`current_interpretation_allowed`、`trend` / `trend_days`、`risk_20d` / `risk_days`、`return20`、`volatility_20d_ann`、`hmm`、`high_volatility_5d`、`display_notice`、`snapshot`。
+
+约束：18 点前只用前一日及更早（18 点为运行约定，不代表数据源已发布）；`stale` 与 `no_data` 不得继续当期解读；`validation_status=diagnostic_only`，波动概率包含上涨与下跌，**不得展示为跌幅、下跌概率或个股结论**，也不进入证据准入链路。交付包未提供定时任务，需自行挂系统调度并加超时、告警与重试。
 
 ## 4. 启动
 
@@ -105,15 +152,28 @@ cd backend
 ./.venv/Scripts/python.exe -m pytest tests/ -q
 ```
 
-当前结果：`37 passed`。测试全部走真实 Store、真实五节点图与 FastAPI 应用（临时目录数据库），不依赖外部网络。
+当前结果：`114 passed`。测试全部走真实 Store、真实五节点图与 FastAPI 应用（临时目录数据库），不依赖外部网络（大盘量化批处理测试用交付包自带夹具离线跑通）。
+
+```bash
+cd web
+npm test           # 11 项组合前端精确计算测试
+npm run build      # Next.js 生产构建
+```
 
 | 测试文件 | 覆盖内容 |
 | --- | --- |
 | `tests/test_domain.py` | 金融纯函数（样本 B 达标/不达标/临界值、样本 A 敏感度）、Decimal 与展示舍入、准入规则 T02–T05、量化契约、审查规则 |
+| `tests/test_data_layer.py` | 标准化记录、TTL 与重叠参数缓存、同 run 工具去重、失败留痕、可读稳定证据 ID、披露时间缺失/截止日/DEMO 准入门禁 |
+| `tests/test_regime.py` | 大盘量化回放契约：交割样例数值、18 点边界、非交易日回退、stale/no_data、非法入参、快照缺失回落基线、诊断限制字段、API 200/422/503 |
+| `tests/test_market_snapshot.py` | akshare 主源采用与缓存、腾讯补位、来源冲突拒绝、补位不得绕过 2005 预热、日历补位、18 点规则、目标日校验、批处理产物对齐交付夹具（逐字节）、失败保留旧快照、运行时优先与热重载 |
 | `tests/test_research.py` | 研究员工厂：结构化输出修复一次、连续失败存诊断并转缺口、预算耗尽有限退出、无密钥服务限制、DEMO 始终离线研究员、模型草稿归一化（额外键、自造缺口类别、假设数组/说明文字、带单位数值丢弃） |
 | `tests/test_skill24.py` | Skill 2.4 台账适配（证据 → sources.yaml、变量/计算/假设 → registry.yaml）、真实运行 validate_report.py（B01 等真实阻断、B26/B27/B28 已清零）、正式导出 409 写回 `audit_status` 与 `audit_details` |
 | `tests/test_charts_model.py` | 图表生成并嵌入 docx（6 图、图题 1..6 连续、资料来源行）；三表模型五表联动、公式与缓存值、勾稽复核 verified；样本 A 缺利润表输入时不伪造模型（B28 如实阻断） |
 | `tests/test_acceptance.py` | 样本 B V1/V2/V3、样本 A、T01、T06–T14、材料上传/证据抽屉/只读追问/列表接口 |
+| `tests/test_portfolio.py` | 第四阶段 V0.1：精确离散尾部权重、窗口数/未来隔离/缺口对齐、参考上限与 `/api/portfolio/simulate` 错误码 |
+| `tests/test_portfolio_v2.py` | 第四阶段 V0.2/V0.3：规格 5.3 尾部与归因断言、共同收益矩阵、多标的缺价剔除与缺口统计、ETF 代码、`/api/portfolio/returns` 契约与错误码 |
+| `tests/test_disclosures.py` | 第四阶段 V0.4/V0.5 后端：披露截止日筛选与修订、公开日缺失/非法记录、一层穿透金额恒等式与行业未知、多基金逐只贡献、方案去重与超现金拒绝、`/api/portfolio/disclosures` 契约与错误码 |
+| `web/tests/portfolioMath.test.mjs` | 11 项前端测试：真实 A 股/ETF/DEMO 代码、金额校验、有理数舍入、参考上限、三档方案、直接与基金穿透合并、未知披露、CE 与预算内排序 |
 
 ### 验收项对照
 
@@ -138,6 +198,8 @@ cd backend
 - **业务图**：`scope → collect → investigate → evaluate → commit`。`collect_only` 在 collect 后直接进入 commit；`evaluate` 仅在存在缺口、未尝试过补证且 `repair_count == 0` 时回 collect 一次（有界补证）。LangGraph 检查点使用独立 `data/checkpoints.db`，`thread_id = run_id`。
 - **运行方式**：`POST /api/runs` 入图前完成全部校验，返回 `202`；后台线程池执行图，进度写入 `events` 表，`GET /api/runs/{id}/events` 以 SSE 推送，支持 `Last-Event-ID` 续看，终态发送 `done`。服务重启时未完成运行会被标记失败，不产生半成品版本。
 - **准入**：身份与命名空间（DEMO 材料不能用于真实公司）、当时可知与修订版本选择、线索类不直接作证、可定位（页码/段落/表/单元格/时间戳）、独立性（同 origin 转载只计一源）、口径（单位换算、累计/单季、实绩/预测分列、数值冲突拒绝）。
+- **真实数据层**：`DataService` 通过 akshare 获取东方财富按报告期三表（利润表/资产负债表/现金流量表）与巨潮公告题录，统一转换为 `DataRecord` 后写入 `datasets/records/record_cache/fetch_log`；记录本体与查询参数成员关系分表，重叠报告期/公告区间不会互相覆盖缓存。缓存键为数据类型、证券代码与参数，默认 12 小时，同一 run 内相同参数不重复取数或消耗预算。真实公司无上传材料时，collect 也会先自动预取三表和公告，再由模型按任务取证；接口异常与空数据只登记错误或缺口，不编造数值。
+- **时间与定位口径**：三表保留东财字段、报告期、披露日期、原始元单位与来源 URL；公告保留标题、公告日期与原文链接，但只有题录，不冒充公告正文。只有披露日期时按当日 23:59:59（Asia/Shanghai）作为可知时点并显式记录假设；披露日期缺失时不得用抓取时间伪装披露时间，该记录不通过“当时可知”准入。数据源证据使用可读稳定 ID（公司代码、报告期、报表/公告标识），自动生成的变量与准入证据同步进入研究工具和最终快照。
 - **计算**：`domain/finance.py` 全部用 `Decimal`，阈值判断用未舍入值，展示层才舍入；每个计算记录输入、版本与缺失原因。用户假设只进入情景计算，不改写事实变量。
 - **渲染**：模板占位符白名单（`{v:key}`、`{pctv:key}`、`{wanv:key}`、`{c:calc_id}`、`{pctc:calc_id}`、`{wanc:calc_id}`、`{wana:key}`、`{pcta:key}`、`{e:evidence_id}`），未解析占位符或未准入证据阻断成稿与导出；同一映射同时驱动卡片、报告、图表与 Word。
 - **版本与快照**：快照保存完整块、证据、计算、审查、缺口、变更说明与规则/Skill 版本；`refresh` 只重做受影响部分并复用父版本其余内容，父版本非当前版本返回 409。差异由 `render.diff_snapshots` 计算（用户调整、新增/移除证据、计算差异、文本差异）。
@@ -146,6 +208,16 @@ cd backend
 - **三表模型（B28）**：`app/skill_model.py` 从销量、售价、单位变动成本、固定成本与 `price_change` 假设构建 Assumptions / PL / BS / CF / Checks 五表联动工作簿（预测单元格全部为公式，Python 复算值写入 xlsx 缓存值，Excel 打开会全量重算），再调用 `scripts/shortcut_model.py verify` 复核三条勾稽、公式占比与双向计息；通过后把 `model` 块写入 `registry.yaml`（`tool=manual`，B28 记 WARN 要求人工复核）。期初资产/负债/权益与税率、分红率、利率为显式假设并在 Checks 页留痕；缺利润表基础变量时不生成模型，B28 如实阻断。
 - **只读追问**：只在当前版本已准入证据上检索并附来源，不修改版本。
 - **量化端口**：`QuantPort` 协议 + `DisabledQuant` 默认实现；结果契约校验 `request_id / hypothesis_id / input_revision`，非 `ok` 必须带原因且结果为空，`ok` 必须带 provenance、非空结果与显式 estimate。
+- **仓位与账户风险模拟（第四阶段 V0.1 → V0.2 → V0.3）**：
+  - **V0.1（保留）**：`risk.py` + `position.py` + `POST /api/portfolio/simulate` 保留单股参考上限与 ES95/VaR95 旧接口，旧测试继续通过；行情来自 `adapters/market.py`（腾讯财经公开前复权日线，支持 A 股与场内 ETF；DEMO 使用本地夹具 `fixtures/demo_market_dates.json` + 确定性合成价格，生产环境 `APP_ENV=production` 拒绝 DEMO）。
+  - **共同收益矩阵**：`POST /api/portfolio/returns` 按上海交易日历取最近 1,260 个已收盘交易日，先建日历再放价格，行与行对应同一对起止日期；任一证券在窗口中缺价时只剔除受影响的整行，逐证券记录 `missing_by_symbol` 与 `dropped_count`，共同窗口不足 500 返回 422 `INSUFFICIENT_HISTORY` 并附实际行数、最低要求与缺口统计。
+  - **V0.2 单股损益分布**：`web/lib/portfolioMath.js` 用 BigInt 定点数与有理数精确复算：期末盈亏直方图（20 组等宽、全相等一组、次数合计必须为 N）、赚钱/持平/亏钱次数与亏损均值、两个互不影响的选择项（亏损线可选 5%/10%/20%/30% 或自定义整数元；展示最差 30%/20%/10%/5%，详情列出 ES70/ES80/ES90/ES95）。参考上限固定按 ES95 计算，不受展示范围影响；ES≤0 时禁用参考上限并解释；投入为零显示「尚未模拟投入」；阈值超过本金直接解释；截图与界面均标注「模拟数据」。
+  - **V0.3 账户对比**：把现有持仓（A 股/场内 ETF，代码 + 市值，名称自动带出，重复代码合并）与买入前可用现金放进同一批历史窗口，给出买入前后资产表与三行风险对比（亏损频率按百分点相减、最差 5% 平均亏损、样本最大亏损）；买入金额滑块本地重算、拖到 0 两列完全一致、现金同步减少；下方按账户最差 5% 时段的精确尾部权重分解各持仓贡献（CES），赚钱的持仓显示「平均抵消损失」，可展开最差时段起止日期、各资产盈亏与账户合计复算，并校验权重合计、贡献合计与未舍入分解。单股亏损预算留在单股页，不参与组合判断。
+  - 前端均采用模式下输入变化本地重算、代码集合/截止日/持有期变化重新取数，请求序号防止旧响应覆盖新结果；滑块与选择项调整不发网络请求。
+  - **V0.4 持仓重叠（基金一层穿透）**：组合页子标签「持仓重叠」独立于历史行情请求。`POST /api/portfolio/disclosures` 只返回研究截止时刻已公开的披露：报告期结束日与公开可用时间都不得晚于截止时间；只有公开日期没有时分时按下一交易日 09:30 开盘后可用处理并标注 `next_trading_day_open`；同报告期取截止时已公开的最新修订；公开日缺失不使用，严禁回填。基金按净资产权重、非负有限、识别股票合计 ≤1 校验；只展开一层，非股票/衍生品/现金等进入未识别且不分摊。前端用有理数精确计算：同一套方案 `S = unique{0, floor(x/2), x}`；`I_j = Σ f_i A_ij`，`E_j = d_j + I_j`，`U = Σ f_i (1 - Σ_j A_ij)`，并校验两条金额恒等式。展示三方案下的股票直接/间接/合计与占账户比例、行业已识别比例（含个股行业或行业未知）、基金未识别、账户现金；点击间接金额弹出多基金逐只贡献（基金名称、市值、权重、报告期、公开日期、来源）；无披露显示「间接持仓未知」而不是 0，基金不可用时金额全记未识别，历史 ES 与方案比较继续工作；区分「基金可识别比例（无基金时显示不适用）」与「已确认股票占账户」；未识别余额明确提示「已识别 X 元，另有 Y 元未穿透」。
+  - **V0.5 方案比较（不买 / 买一半 / 买全部）**：复用同一共同收益矩阵与精确尾部权重。`L^(s) = -Ra^(s)`、`V_k = W - L_k`、`z_k = V_k / W`；CRRA 效用（γ=1 为对数，γ≠1 为幂效用）先逐行算效用再等权平均并反解为确定性等价财富 CE（仅浮点用于对数/幂，其余精确）；只在所有期末财富为正且有限时计算，否则该方案 CE 不适用但保留历史风险；校验最小财富 ≤ CE ≤ 平均财富、相同行 CE 等于该金额、CE1 ≥ CE3 ≥ CE6（允许 0.01 元误差）。账户损失预算可留空或填 0 到 W 的整元（空与 0 不同）；可行性按 `ES95 ≤ B`，严格按 S5 顺序：预算为空或未选 γ 仅并排展示；无可行方案提示不买方案也超标的差额；仅一个可行方案标「唯一满足预算的金额」；可行方案缺 CE 提示比较不完整；否则标记预算内 CE 最高者，与最高值相差不足 0.01 元并列。界面只用「本次比较中预算内等价财富最高」，不标「最佳仓位」；预算余量、差值均用未舍入原值计算后再按分展示；改金额/γ/预算/展示尾部只在本机重算，不发网络请求。
+  - **web2.0 接入（当前界面）**：新增独立 `/portfolio` 页面与侧栏「仓位方案」，研究档案 `/cases/[caseId]` 增加同名标签并自动带入公司、代码、截止时间与版本；单股、已有持仓、方案比较和持仓穿透复用上述精确引擎。所有新增样式使用当前设计变量，深浅主题一致。当前验收：11 项前端测试、89 项后端测试、生产构建通过；浏览器实测单股 100,000 元现金/3,000 元亏损预算得到 15,000 元参考上限与 1,240 段分布，已有 DEMO02 持仓 20,000 元可完成前后对比、三档方案与穿透，CASE-013 标签联动及原报告返回均正常，控制台无错误。
+  - **V0.4/V0.5 验收记录**：后端 `tests/test_disclosures.py` 9 项与全量 `78 passed`；Node 精确引擎对照规格第 8 节样例（ES95 10,800/12,200/13,600，平均期末财富 100,810/101,265/101,720，CE 三档与差值 389.02 元，预算 0/10,000/12,200/13,000 的状态与优选）及 CE 边界用例通过；浏览器 E2E `verify_v45.mjs` 65/65 通过，覆盖 E01–E04、U01–U04（含同步打乱窗口顺序、展示尾部切换无网络）与 R01；原 V0.2/V0.3 回归 `verify_v2.mjs` 60/60 通过。R01 真实试算使用真实 ETF 510300（60,000 元）+ 股票 600176（买入 20,000 元），共同窗口 1,240 段、腾讯前复权行情；真实披露源尚未接入，界面如实把 510300 的 60,000 元列为基金未识别并展示演示说明，不伪造真实披露。证据与截图见 `.screenshots/v45-r01-evidence.json`、`.screenshots/v45-fixture-overlap.png`、`v45-fixture-plans.png`、`v45-real-overlap.png`、`v45-real-plans.png`。
 
 ### 主要 API
 
@@ -163,11 +235,15 @@ cd backend
 | GET | `/api/evidence/{eid}?case_id=` | 证据原文与定位 |
 | POST | `/api/cases/{id}/versions/{vid}/export` | 导出（`delivery=worksheet` 返回 docx；`formal` 真实运行 Skill 2.4 门禁，未通过返回 409、`reasons`、`gate` 与 `warnings`） |
 | POST | `/api/cases/{id}/versions/{vid}/questions` | 只读追问 |
+| POST | `/api/portfolio/simulate` | V0.1 保留：单股参考上限（历史 ES95/VaR95；失败返回 `{code, message}`：422 `INVALID_INPUT` / `INSUFFICIENT_HISTORY` / `INVALID_RISK`、503 `DATA_UNAVAILABLE`） |
+| POST | `/api/portfolio/returns` | V0.2/V0.3 共同收益矩阵：入参 `symbols`、`as_of`、`horizon_days`；返回 `symbols`、`rows`（`start`/`end`/`returns` 十进制字符串）、`source`、`adjustment`、`effective_as_of`、`dropped_count`、`missing_by_symbol`、`names`；样本不足 422 附 `rows_available`/`min_required`/缺口统计 |
+| POST | `/api/portfolio/disclosures` | V0.4 截止日可用披露：入参 `etf_codes`、`as_of`；返回截止时刻、`source`、`notice`、`industry_effective_date`、`industry_map` 与按基金代码归组的 `funds`（`status`、`fund_name`、`report_end`、`published_at`、`available_at`、`availability_assumption`、`weight_basis`、`identified_weight`、`items`、`reason`）；按截止日筛掉未公开/研究日后修订版本，只展开一层；披露文件缺失或违规返回 503 `DATA_UNAVAILABLE` 等错误码 |
 
 ## 7. 已知缺口与限制
 
 1. **DeepSeek 真实调用已用 `deepseek-flash` 联调，但覆盖面有限**：实测真实公司 verify（上传 CSV 材料）端到端通过，5 次模型调用产出与样本 B 一致的 250 万元 / 230 万元 / 20 万元 / 临界售价 10.3 元/件 / 临界涨幅 3% 及图表、风险、缺口与引用；真实模型输出偏冗长（单次 verify 约 30–46 条论断、20 余条缺口），复杂任务可能耗尽检索预算，且 coverage / refresh / 追问的真实模型路径尚未逐一实测。真实模型草稿经过程序归一化（额外键、枚举别名、假设值格式）与论断程序核验，未通过核验的论断会标记并触发 R-QUOTE-001，不会进入正文。无密钥环境仍可用假代理跑契约测试。
-2. **真实市场数据源未接入**：首版真实公司依赖用户上传材料；没有行情/公告抓取适配器，也不提供历史量化数据，因此 `quant_requested=true` 在默认 `DisabledQuant` 下返回 `disabled` 及原因。真实公司联调所用材料是上传的 CSV 测试数据，不代表该公司真实财务数据。
+2. **真实数据源的覆盖仍有限**：研报已自动接入东财三表与巨潮公告题录，真实公司可在不上传材料时取证；但东财三表属于聚合数据，公告目前不下载正文，宏观、行情估值、行业与公告全文尚未进入该数据层。接口不可用时显式降级为缺口；`quant_requested=true` 在默认 `DisabledQuant` 下返回 `disabled` 及原因。第四阶段模拟仍仅接入腾讯财经公开前复权日线用于历史窗口收益，不与研报三表混用。
+2.1 **基金真实公开披露源尚未接入（V0.4 缺口）**：当前 `backend/app/disclosures.py` 读取本地演示披露 `fixtures/fund_disclosures.json`（报告期 2026-06-30 / 2026-09-30、2026-12-20 修订版、演示行业映射），并在响应与界面明确标注「演示披露（模拟）」。因此真实 ETF（如 510300）在 R01 试算中 `status=unknown`，其市值按「基金未识别」处理、间接持仓显示「间接持仓未知」，行业映射对真实股票 600176 也未知。真实公开披露源与真实行业映射尚未验收，接入前不得把演示权重当真实基金持仓；V0.4 的计算、截止日筛选、穿透恒等式与失败降级均已用演示数据和规格样例验证。
 3. **正式交付：图表与三表模型已解决，仍被正式报告要件阻断**：正式导出真实运行 `validate_report.py`（B1–B28）。当前 CASE-005 V1 实测 **BLOCKER 12 项 / WARN 8 项**：B26/B27（图表数量、图型与章节分布）、B14（表题）、B28（三表模型留痕）已清零，B28 转为 WARN（`tool=manual`，须交付说明写明原因并双人复核；`prompt_ref` 未填）。剩余 BLOCKER 均为“工作底稿不是正式报告”造成：B01/B25（正文用 `[E#]` 而非 `[S#]` 溯源角标）、B11（缺核心观点/风险提示/目录等 6 项）、B12/B13（缺盈利预测点值表与可比公司估值对比表）、B16（缺口文本含“（待”占位）、B17（3 个正文段超过 250 字）。下一步需按 ch0–ch5 生成正式报告 docx、把引用改为 `[S#]` 溯源（书签/超链接）并补估值表。样本 A 缺销量/售价/成本等利润表输入，不生成三表模型，B28 对其如实阻断。
 4. **ShortcutXL 已安装但服务暂不可登录**：已通过 winget 升级 Node.js 到 26.15.1（ShortcutXL 要求 ≥22.12）并全局安装 `shortcutxl@0.5.4`，`shortcut_model.py check` 四项（node / shortcut / openpyxl / Excel）均通过。但 Shortcut 官方 2026-12-14 安全事件公告说明服务自 12-04 下线后正在分阶段恢复（先企业客户，尚未给出所有套餐的恢复时间）；实测 `shortcut login` 返回 `Failed to initiate device code: 403`、`api.shortcut.ai` 返回 403，当前无法登录或使用云端 `run`。工作台不代持账号凭据，自动流水线使用 `tool=manual` 的可复核建模路径；待 Shortcut 恢复且用户在本机执行 `shortcut login` 后，可用 `shortcut_model.py plan/run/verify` 走 AI 建模并替换 registry.model。
 5. **三表模型期初项目为建模假设**：证据未披露期初货币资金、有息负债、股本、未分配利润、固定资产，工作簿将其作为显式假设（150/100/50/150/150 万元）并在 Checks 页列明；所得税率、分红率、营运资金变动、资本开支按 0 假设，利息按期初余额计息以避免循环引用。模型仅用于满足三表联动与公式纪律，不构成投资结论，须人工复核。
@@ -187,6 +263,8 @@ cd backend
   2. 模型草稿与严格 schema 的格式偏差（自造 `gaps.kind`、`assumed_values` 写成数组或带说明文字、额外字段、带单位数值）导致全部任务 `structured_output_failed` → 系统提示明确字段、枚举与规范变量键；解析层增加草稿归一化（不补造必填字段，缺失仍触发一次修复）；带单位的数值直接丢弃，不猜测换算。
   3. 模型在论断文本中夹带证据 ID，导致原文数字核验误判 → 系统提示要求论断只写自然语言；数字核验前剔除记录 ID 元数据。
 - 同时确认：配置密钥后 DEMO 演示公司仍走离线演示研究员（0 次模型调用、`offline-demo`、样本 B 输出 250 万元不变）。
+- 空材料真实数据复验（CASE-013 V1，CN:600176 中国巨石）：verify 运行成功，5 次模型调用；版本视图形成 154 条可回溯引用与 128 个财务变量，未出现“引用证据不存在/未准入”的 ID 诊断。结论与支持块给出 2026 年前三季度营业总收入 180.78 亿元、归母净利润 53.46 亿元、经营现金流 39.57 亿元，并明确经营现金流约覆盖归母净利润 0.74 倍、净利润 0.72 倍（本期未覆盖）。研究状态仍为 `partial`：公告正文、行业/分部数据缺失，且部分模型推算比例未通过逐字原文核验，均保留为审查或缺口，不伪装成完整正式研报。
+- 重叠缓存实测：真实财务 4 期与 8 期、公告 90 天与 120 天分别首次取数后，再次查询均命中 `record_cache`；provider 各仅调用 2 次，重复结果的记录数与 ID 集合一致。旧版本缓存没有独立成员关系，升级后的首次访问会重建，避免信任已被覆盖的旧 `params_key`。
 
 ## 9. Skill 2.4 接入记录（门禁 + 台账 + 图表 + 三表模型）
 

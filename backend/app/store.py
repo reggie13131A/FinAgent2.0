@@ -153,6 +153,47 @@ CREATE TABLE IF NOT EXISTS side_effects (
     result_json TEXT,
     created_at TEXT NOT NULL
 );
+-- 数据层：外部数据源标准化记录与抓取留痕
+CREATE TABLE IF NOT EXISTS datasets (
+    dataset TEXT PRIMARY KEY,
+    provider TEXT NOT NULL,
+    schema_version TEXT NOT NULL,
+    description TEXT,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS records (
+    record_id TEXT PRIMARY KEY,
+    kind TEXT NOT NULL,
+    symbol TEXT NOT NULL,
+    params_key TEXT NOT NULL,
+    period TEXT,
+    metric TEXT,
+    raw_hash TEXT,
+    payload_json TEXT NOT NULL,
+    fetched_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_records_lookup ON records(kind, symbol, params_key);
+-- 同一标准记录可属于多个查询参数集合；成员关系与记录本体分离，避免重叠区间互相覆盖缓存
+CREATE TABLE IF NOT EXISTS record_cache (
+    kind TEXT NOT NULL,
+    symbol TEXT NOT NULL,
+    params_key TEXT NOT NULL,
+    record_id TEXT NOT NULL,
+    PRIMARY KEY (kind, symbol, params_key, record_id)
+);
+-- 旧版本没有独立成员关系；首次访问会重新抓取并建立完整缓存，避免信任已被覆盖的旧 params_key
+CREATE TABLE IF NOT EXISTS fetch_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind TEXT NOT NULL,
+    symbol TEXT NOT NULL,
+    params_key TEXT NOT NULL,
+    status TEXT NOT NULL,
+    error TEXT,
+    record_count INTEGER NOT NULL DEFAULT 0,
+    duration_ms INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_fetch_log_lookup ON fetch_log(kind, symbol, params_key, id);
 """
 
 
@@ -191,6 +232,58 @@ class Store:
 
     def query_one(self, sql: str, params: tuple[Any, ...] = ()) -> sqlite3.Row | None:
         return self._conn().execute(sql, params).fetchone()
+
+    # ---------------------------------------------------------------- 数据层
+    def save_records(self, kind: str, provider: str, symbol: str, params_key: str, records: list[Any], schema_version: str) -> None:
+        """保存标准化数据记录（按 record_id 幂等覆盖），并登记数据集元信息。"""
+        ts = now_iso()
+        with self.tx() as conn:
+            conn.execute(
+                "INSERT INTO datasets(dataset, provider, schema_version, description, created_at) VALUES (?,?,?,?,?)"
+                " ON CONFLICT(dataset) DO UPDATE SET provider=excluded.provider, schema_version=excluded.schema_version",
+                (kind, provider, schema_version, f"{provider} {kind}", ts),
+            )
+            for rec in records:
+                payload = rec.model_dump(mode="json") if hasattr(rec, "model_dump") else dict(rec)
+                conn.execute(
+                    "INSERT INTO records(record_id, kind, symbol, params_key, period, metric, raw_hash, payload_json, fetched_at)"
+                    " VALUES (?,?,?,?,?,?,?,?,?)"
+                    " ON CONFLICT(record_id) DO UPDATE SET payload_json=excluded.payload_json,"
+                    " params_key=excluded.params_key, fetched_at=excluded.fetched_at",
+                    (
+                        payload["record_id"], kind, symbol, params_key, payload.get("period"), payload.get("metric"),
+                        payload.get("raw_hash"), json.dumps(payload, ensure_ascii=False), payload.get("fetched_at") or ts,
+                    ),
+                )
+                conn.execute(
+                    "INSERT OR IGNORE INTO record_cache(kind, symbol, params_key, record_id) VALUES (?,?,?,?)",
+                    (kind, symbol, params_key, payload["record_id"]),
+                )
+
+    def list_records(self, kind: str, symbol: str, params_key: str) -> list[Any]:
+        from .data_layer import DataRecord  # 延迟导入，避免循环依赖
+
+        rows = self.query(
+            "SELECT r.payload_json FROM record_cache c JOIN records r ON r.record_id=c.record_id"
+            " WHERE c.kind=? AND c.symbol=? AND c.params_key=? ORDER BY r.period DESC, r.metric",
+            (kind, symbol, params_key),
+        )
+        return [DataRecord.model_validate(json.loads(r["payload_json"])) for r in rows]
+
+    def log_fetch(self, kind: str, symbol: str, params_key: str, status: str, error: str = "", record_count: int = 0, duration_ms: int = 0) -> None:
+        with self.tx() as conn:
+            conn.execute(
+                "INSERT INTO fetch_log(kind, symbol, params_key, status, error, record_count, duration_ms, created_at)"
+                " VALUES (?,?,?,?,?,?,?,?)",
+                (kind, symbol, params_key, status, error, record_count, duration_ms, now_iso()),
+            )
+
+    def last_fetch(self, kind: str, symbol: str, params_key: str) -> str | None:
+        row = self.query_one(
+            "SELECT created_at FROM fetch_log WHERE kind=? AND symbol=? AND params_key=? AND status='ok' ORDER BY id DESC LIMIT 1",
+            (kind, symbol, params_key),
+        )
+        return row["created_at"] if row else None
 
     # ------------------------------------------------------------------ cases
     def create_case(self, subject: dict[str, Any]) -> str:

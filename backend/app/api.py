@@ -23,8 +23,13 @@ from .adapters.materials import parse_material
 from .config import Settings, load_settings
 from .domain.schemas import Snapshot
 from .graph import execute_run
+from .disclosures import load_disclosures
 from .pipeline import Runtime
+from .portfolio import returns_matrix
+from .position import simulate_portfolio
+from .regime import MarketRegimeService, RegimeError
 from .render import ExportCheckError, diff_snapshots, render_snapshot, to_docx
+from .risk import PortfolioError
 from .skill24 import run_formal_gate, skill24_status
 from .skills import list_cards
 from .store import Store
@@ -56,7 +61,12 @@ def _request_hash(req: Any) -> str:
     ).hexdigest()
 
 
-def create_app(settings: Settings | None = None, runtime: Runtime | None = None) -> FastAPI:
+def create_app(
+    settings: Settings | None = None,
+    runtime: Runtime | None = None,
+    market_provider: Any = None,
+    regime_service: Any = None,
+) -> FastAPI:
     settings = settings or load_settings()
     settings.ensure_dirs()
     if runtime is None:
@@ -73,6 +83,10 @@ def create_app(settings: Settings | None = None, runtime: Runtime | None = None)
 
     app = FastAPI(title="投研工作台 V2", version="2.0.0", lifespan=lifespan)
     app.state.runtime = runtime
+    app.state.market_provider = market_provider
+    app.state.market_regime = regime_service or MarketRegimeService(
+        settings.market_snapshot_path, settings.market_baseline_snapshot
+    )
     app.add_middleware(
         CORSMiddleware,
         allow_origins=["http://localhost:3000", "http://127.0.0.1:3000", "http://localhost:3001", "http://127.0.0.1:3001"],
@@ -539,5 +553,90 @@ def create_app(settings: Settings | None = None, runtime: Runtime | None = None)
             "read_only": True,
             "note": "只读追问：在当前快照上检索并带来源答复，不修改版本",
         }
+
+    # ------------------------------------------------------------ market regime
+    @app.get("/api/market/regime")
+    def market_regime(as_of: str | None = Query(default=None)) -> Any:
+        """沪深300 大盘量化历史回放（只读）。
+
+        交付包语义原样保留：status=ok/stale/no_data，actual_as_of 为实际可用日。
+        调用方必须展示 actual_as_of；stale 与 no_data 不得继续当期解读。
+        """
+        service = getattr(app.state, "market_regime", None)
+        if service is None:
+            return JSONResponse(
+                status_code=503,
+                content={"code": "DATA_UNAVAILABLE", "message": "大盘量化服务未配置"},
+            )
+        try:
+            return service.get(as_of)
+        except RegimeError as exc:
+            return JSONResponse(status_code=exc.status_code, content={"code": exc.code, "message": exc.message})
+
+    # -------------------------------------------------------------- portfolio
+    @app.post("/api/portfolio/simulate")
+    async def portfolio_simulate(request: Request) -> Any:
+        try:
+            payload = await request.json()
+        except Exception:
+            return JSONResponse(
+                status_code=422,
+                content={"code": "INVALID_INPUT", "message": "请求格式不对"},
+            )
+        provider = getattr(app.state, "market_provider", None)
+        try:
+            return await asyncio.to_thread(
+                simulate_portfolio, payload, provider=provider, environment=settings.app_env
+            )
+        except PortfolioError as exc:
+            content = {"code": exc.code, "message": exc.message}
+            content.update(exc.extra)
+            return JSONResponse(status_code=exc.status_code, content=content)
+
+    @app.post("/api/portfolio/returns")
+    async def portfolio_returns(request: Request) -> Any:
+        try:
+            payload = await request.json()
+        except Exception:
+            return JSONResponse(
+                status_code=422,
+                content={"code": "INVALID_INPUT", "message": "请求格式不对"},
+            )
+        provider = getattr(app.state, "market_provider", None)
+        try:
+            return await asyncio.to_thread(
+                returns_matrix, payload, provider=provider, environment=settings.app_env
+            )
+        except PortfolioError as exc:
+            content = {"code": exc.code, "message": exc.message}
+            content.update(exc.extra)
+            return JSONResponse(status_code=exc.status_code, content=content)
+
+    @app.post("/api/portfolio/disclosures")
+    async def portfolio_disclosures(request: Request) -> Any:
+        try:
+            payload = await request.json()
+        except Exception:
+            return JSONResponse(
+                status_code=422,
+                content={"code": "INVALID_INPUT", "message": "请求格式不对"},
+            )
+        if not isinstance(payload, dict):
+            return JSONResponse(
+                status_code=422,
+                content={"code": "INVALID_INPUT", "message": "请求格式不对"},
+            )
+        provider = getattr(app.state, "market_provider", None)
+        try:
+            return await asyncio.to_thread(
+                load_disclosures,
+                payload.get("etf_codes"),
+                payload.get("as_of"),
+                provider=provider,
+            )
+        except PortfolioError as exc:
+            content = {"code": exc.code, "message": exc.message}
+            content.update(exc.extra)
+            return JSONResponse(status_code=exc.status_code, content=content)
 
     return app

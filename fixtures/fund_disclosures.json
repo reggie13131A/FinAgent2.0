@@ -1,0 +1,58 @@
+{
+  "notice": "演示用基金披露数据（模拟），仅用于测试基金穿透展示，不是真实基金披露",
+  "source": "fixture",
+  "industry_effective_date": "2026-12-01",
+  "industry_map": {
+    "DEMO": "电子",
+    "DEMO01": "电子",
+    "002475": "电子",
+    "600031": "机械",
+    "600519": "食品饮料",
+    "000001": "银行",
+    "300750": "电力设备"
+  },
+  "records": [
+    {
+      "id": "DEMO02-2026-06-30-v1",
+      "fund": "DEMO02",
+      "fund_name": "演示基金甲",
+      "report_end": "2026-06-30",
+      "published_at": "2026-08-20",
+      "source": "演示基金 2026 年中期报告（模拟）",
+      "weight_basis": "净资产",
+      "items": [
+        { "symbol": "DEMO01", "name": "演示股票甲", "weight": "0.10" },
+        { "symbol": "002475", "name": "立讯精密", "weight": "0.35" },
+        { "symbol": "600031", "name": "三一重工", "weight": "0.35" }
+      ]
+    },
+    {
+      "id": "DEMO02-2026-09-30-v1",
+      "fund": "DEMO02",
+      "fund_name": "演示基金甲",
+      "report_end": "2026-09-30",
+      "published_at": "2026-10-25",
+      "source": "演示基金 2026 年三季报（模拟）",
+      "weight_basis": "净资产",
+      "items": [
+        { "symbol": "DEMO01", "name": "演示股票甲", "weight": "0.20" },
+        { "symbol": "002475", "name": "立讯精密", "weight": "0.30" },
+        { "symbol": "600031", "name": "三一重工", "weight": "0.40" }
+      ]
+    },
+    {
+      "id": "DEMO02-2026-09-30-v2",
+      "fund": "DEMO02",
+      "fund_name": "演示基金甲",
+      "report_end": "2026-09-30",
+      "published_at": "2026-12-20",
+      "source": "演示基金 2026 年三季报修订（模拟）",
+      "weight_basis": "净资产",
+      "items": [
+        { "symbol": "DEMO01", "name": "演示股票甲", "weight": "0.18" },
+        { "symbol": "002475", "name": "立讯精密", "weight": "0.32" },
+        { "symbol": "600031", "name": "三一重工", "weight": "0.40" }
+      ]
+    }
+  ]
+}

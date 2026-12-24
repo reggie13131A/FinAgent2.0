@@ -64,7 +64,7 @@ def _availability(source: Source, ev: Evidence, as_of: datetime) -> tuple[bool, 
     """当时可知 + 版本可用。返回 (可用, 可用时间, 版本说明)。"""
     if source.disclosed_at is None:
         return False, None, "缺少披露日期，无法判定当时可知"
-    disclosed = source.disclosed_at
+    disclosed = ev.available_at or source.disclosed_at
     revised = source.revised_at
     if revised is not None:
         is_revised_evidence = ev.revision >= 2 or source.doc_version not in {"v1", ""}
@@ -132,7 +132,7 @@ def admit_evidence(
             outcome.rejected.append(_reject(ev, version_note))
             continue
         ev.available_at = ev.available_at or available_at
-        ev.source_version_note = version_note
+        ev.source_version_note = "；".join(filter(None, [ev.source_version_note, version_note]))
 
         if source.doc_type in CLUE_ONLY_DOC_TYPES:
             outcome.rejected.append(_reject(ev, "网页摘要/标题/二手摘录仅作线索，未准入为事实"))

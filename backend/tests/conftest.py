@@ -55,7 +55,13 @@ class Env:
         return res.json()
 
 
-def make_env(tmp_path: Path, quant_port: Any = None, search_fail: bool = False, researcher_factory: Any = None) -> Env:
+def make_env(
+    tmp_path: Path,
+    quant_port: Any = None,
+    search_fail: bool = False,
+    researcher_factory: Any = None,
+    market_provider: Any = None,
+) -> Env:
     settings = Settings(
         llm_provider="none",
         deepseek_api_key="",
@@ -72,7 +78,7 @@ def make_env(tmp_path: Path, quant_port: Any = None, search_fail: bool = False, 
         search_fail=search_fail,
         researcher_factory=researcher_factory,
     )
-    app = create_app(settings=settings, runtime=runtime)
+    app = create_app(settings=settings, runtime=runtime, market_provider=market_provider)
     client = TestClient(app)
     return Env(client=client, runtime=runtime, store=store, settings=settings)
 
