@@ -120,16 +120,30 @@ vars:
     alias: ["31.71 亿元", "31.71亿", "营收 31.71"]
     chapters: ["ch1", "ch3", "ch5"]
     threshold: null
-  FY26E_NP:                            # 预测值必须具备假设链
-    value: 1.90
+  FY26E_NP:                            # 我方预测：E 类须挂假设链，标"本报告测算"
+    value: 1.10
     unit: "亿元"
     period: "2026E"
-    source: "S17(一致预期)"
-    level: L4
-    alias: ["1.90 亿元", "1.9 亿"]
+    source: "本报告测算"               # 我方测算，无外部角标；依据见 assumption_ref
+    level: "E"                          # E 类测算值，不套 L1—L5 来源等级
+    alias: ["1.10 亿元", "1.1 亿"]
     chapters: ["ch2", "ch3", "ch5"]
-    assumption_ref: "ch3.2.1"
-    conflict_note: "卖方区间 3.5—5.1 亿，差异源于口径(归母/扣非?)——必须在 ch2.3.1 并列说明"
+    assumption_ref: "ch3.2.1"          # 指向我方假设，可被 ch3 敏感性复算
+  FY26E_NP_CONS:                       # 一致预期：数据源值，非我方 E，禁止与 A/E 并列相除
+    value: 1.90
+    unit: "亿元"
+    source: "S11"                      # Wind/东财一致预期；取数日见 sources.yaml（对齐 T0）
+    level: L3
+    alias: ["一致预期 1.90 亿元", "1.9 亿"]
+    chapters: ["ch2", "ch5"]
+  FY26E_NP_SELL:                       # 卖方预测：券商研报（L5），仅作市场观点，转引待核验
+    value: "3.5—5.1"                   # 区间
+    unit: "亿元"
+    source: "S12"                      # XX证券等
+    level: L5
+    alias: ["卖方区间 3.5—5.1 亿"]
+    chapters: ["ch2"]
+    conflict_note: "与 FY26E_NP/FY26E_NP_CONS 差异源于口径（归母/扣非?）与订单确收假设，须在 ch2.3.1 并列说明"
   GM_2026E:
     value: 0.17
     unit: "%"

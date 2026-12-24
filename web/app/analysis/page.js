@@ -48,7 +48,7 @@ export default function AnalysisPage() {
   const [question, setQuestion] = useState(DEFAULT_QUESTION);
   const [pricePct, setPricePct] = useState("");
   const [targetWan, setTargetWan] = useState("");
-  const [depth, setDepth] = useState("standard");
+  const [analysisType, setAnalysisType] = useState("fundamental");
   const [uploads, setUploads] = useState([]);
   const [uploadMsg, setUploadMsg] = useState(null);
   const [submitting, setSubmitting] = useState(false);
@@ -162,7 +162,7 @@ export default function AnalysisPage() {
       as_of: versionDetail.as_of,
       question: view,
       material_ids: uploads.map((u) => u.material_id),
-      depth,
+      depth: "deep",
       assumptions,
       quant_requested: false,
     };
@@ -172,6 +172,11 @@ export default function AnalysisPage() {
     setError(null);
     if (!versionDetail) {
       setError("请先选择一份研报档案。");
+      return;
+    }
+    if (analysisType === "tracking") {
+      // 追踪近况不走 verify 流水线，而是进入真正的近期追踪模块（skills4.0：采资讯 + 近期简报）
+      router.push(`/new/refresh?case_id=${caseId}&autostart=1`);
       return;
     }
     let payload;
@@ -265,24 +270,24 @@ export default function AnalysisPage() {
 
             <div className="side-section">
               <div className="side-head">
-                <span className="side-label">详细档位</span>
+                <span className="side-label">分析类型</span>
               </div>
               <div className="side-options">
                 <button
                   type="button"
-                  className={`side-option ${depth === "deep" ? "active" : ""}`}
-                  onClick={() => setDepth("deep")}
+                  className={`side-option ${analysisType === "fundamental" ? "active" : ""}`}
+                  onClick={() => setAnalysisType("fundamental")}
                 >
-                  <strong>深度</strong>
-                  <span>更多背景与分析</span>
+                  <strong>基本面分析</strong>
+                  <span>复核原研报基本面与证据</span>
                 </button>
                 <button
                   type="button"
-                  className={`side-option ${depth === "standard" ? "active" : ""}`}
-                  onClick={() => setDepth("standard")}
+                  className={`side-option ${analysisType === "tracking" ? "active" : ""}`}
+                  onClick={() => setAnalysisType("tracking")}
                 >
-                  <strong>简约</strong>
-                  <span>突出研究要点</span>
+                  <strong>追踪近况</strong>
+                  <span>skills4.0 采近 14 天资讯出简报</span>
                 </button>
               </div>
             </div>
@@ -294,10 +299,12 @@ export default function AnalysisPage() {
                 onClick={submit}
                 disabled={submitting || !versionDetail}
               >
-                {submitting ? "提交中…" : "开始综合分析"}
+                {submitting ? "提交中…" : analysisType === "tracking" ? "前往生成追踪简报" : "开始综合分析"}
               </button>
               <p className="side-hint">
-                以所选研报为基准重新取证与验证，不修改原档案；结果保存为新的综合分析档案。
+                {analysisType === "tracking"
+                  ? "追踪近况调用近期追踪模块（skills4.0）：采集最近 14 天六通道资讯并生成近期简报，不改写原研报。"
+                  : "以所选研报为基准重新取证与验证，不修改原档案；结果保存为新的综合分析档案。"}
               </p>
             </div>
           </aside>
@@ -318,7 +325,33 @@ export default function AnalysisPage() {
               </span>
             </div>
 
-            {versionDetail && (
+            {versionDetail && analysisType === "tracking" && (
+              <div className="an-card" style={{ marginTop: 4 }}>
+                <div className="an-card-head">
+                  <span className="an-card-title">追踪近况 · skills4.0 近期追踪</span>
+                  <span className="pill info">近 14 天</span>
+                </div>
+                <p style={{ marginTop: 0, lineHeight: 1.85 }}>
+                  以 {versionDetail.subject.name}（{versionDetail.subject.ticker}，{versionDetail.case_id} ·{" "}
+                  {versionDetail.version_id}）为基准，真正进入近期追踪模块：采集最近 14 个自然日（约 10 个交易日）的
+                  公司公告、业绩预告、盘中异动、行业产业与政策资讯，按 skills4.0 R0 / R1 生成券商个股点评式《近期简报》，
+                  并用 R01—R10 门禁校验。
+                </p>
+                <ul className="an-outputs">
+                  <li><strong>不改写基本面</strong>：只引用基准研报的结论、投资逻辑与风险，不重做估值模型。</li>
+                  <li><strong>六通道资讯时间线</strong>：每条资讯保留时间戳、等级（L1—L5）、原文摘录与链接，L4/L5 只作线索。</li>
+                  <li><strong>近期简报</strong>：事件 / 投资要点 ▌（含逻辑复核逐条 强化·中性·证伪）/ 基本数据 / 盈利预测与估值 / 信息来源。</li>
+                </ul>
+                <div className="an-cta-row">
+                  <button type="button" className="next-btn" onClick={submit}>
+                    前往近期追踪生成简报 →
+                  </button>
+                  <span className="muted small">将在「近期追踪」页自动开始采集并生成，约 1 分钟。</span>
+                </div>
+              </div>
+            )}
+
+            {versionDetail && analysisType === "fundamental" && (
               <>
                 <div className="an-grid">
                   <div className="an-card">

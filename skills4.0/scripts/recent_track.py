@@ -380,27 +380,58 @@ def _ak_kline(secid: str, iso_beg: str, iso_end: str, kind: str) -> list[dict]:
         return []
     symbol = ("sz" if mk == "0" else "sh") + code
     beg, end = iso_beg.replace("-", ""), iso_end.replace("-", "")
-    try:
-        if kind == "index":
-            df = ak.stock_zh_index_daily(symbol=symbol)
-            df = df[(df["date"].astype(str) >= iso_beg) & (df["date"].astype(str) <= iso_end)]
-        else:
-            df = ak.stock_zh_a_daily(symbol=symbol, start_date=beg, end_date=end, adjust="qfq")
-    except Exception:
+    # akshare 新版已把 stock_zh_a_daily / stock_zh_index_daily 更名为 hist_sina / index_zh_daily_*，
+    # 依次尝试新接口（腾讯/新浪），最后回退旧名字。
+    if kind == "index":
+        candidates = (
+            ("index_zh_daily_tx", {"symbol": symbol}),
+            ("index_zh_daily_sina", {"symbol": symbol}),
+            ("stock_zh_index_daily", {"symbol": symbol}),
+        )
+    else:
+        candidates = (
+            ("stock_zh_a_hist_tx", {"symbol": symbol, "start_date": beg, "end_date": end, "adjust": "qfq"}),
+            ("stock_zh_a_hist_sina", {"symbol": symbol, "start_date": beg, "end_date": end, "adjust": "qfq"}),
+            ("stock_zh_a_daily", {"symbol": symbol, "start_date": beg, "end_date": end, "adjust": "qfq"}),
+        )
+    df = None
+    for fn_name, kwargs in candidates:
+        fn = getattr(ak, fn_name, None)
+        if fn is None:
+            continue
+        try:
+            cand = fn(**kwargs)
+        except Exception:
+            continue
+        if cand is not None and len(cand):
+            df = cand
+            break
+    if df is None:
         return []
+
+    def _num(v) -> float:
+        try:
+            f = float(v)
+        except Exception:
+            return 0.0
+        return 0.0 if f != f else f  # NaN → 0
+
     rows, prev = [], None
     for _, r in df.iterrows():
+        day = str(r["date"])[:10]
+        if day < iso_beg or day > iso_end:
+            continue
         close = float(r["close"])
         pct = (close / prev - 1) * 100 if prev else 0.0
         rows.append({
-            "date": str(r["date"])[:10],
+            "date": day,
             "open": float(r["open"]), "close": close,
             "high": float(r["high"]), "low": float(r["low"]),
-            "volume": float(r.get("volume") or 0),
-            "amount": float(r.get("amount") or 0),
+            "volume": _num(r.get("volume")),
+            "amount": _num(r.get("amount")),
             "amplitude": (float(r["high"]) - float(r["low"])) / prev * 100 if prev else 0.0,
             "pct": pct, "change": close - prev if prev else 0.0,
-            "turnover": float(r.get("turnover") or 0) * 100,
+            "turnover": _num(r.get("turnover")) * 100,
         })
         prev = close
     return rows

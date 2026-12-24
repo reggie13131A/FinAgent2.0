@@ -60,7 +60,8 @@ export default function CoveragePage() {
   const [chapters, setChapters] = useState(CHAPTERS.slice(0,3).map((c) => c.id));
   const [collectOnly, setCollectOnly] = useState(false);
   const [uploads, setUploads] = useState([]);
-  const [depth, setDepth] = useState("standard");
+  const [analysisType, setAnalysisType] = useState("fundamental");
+  const [archives, setArchives] = useState(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState(null);
   const [uploadMsg, setUploadMsg] = useState(null);
@@ -89,7 +90,12 @@ export default function CoveragePage() {
           }
           if (typeof d.collectOnly === "boolean") setCollectOnly(d.collectOnly);
           if (Array.isArray(d.uploads)) setUploads(d.uploads);
-          if (d.depth === "deep" || d.depth === "standard") setDepth(d.depth);
+          if (d.analysisType === "tracking") {
+            setAnalysisType("tracking");
+            setStep(1);
+          } else if (d.analysisType === "fundamental" || d.depth === "deep" || d.depth === "standard") {
+            setAnalysisType("fundamental");
+          }
         }
       }
     } catch {
@@ -103,12 +109,20 @@ export default function CoveragePage() {
     try {
       window.sessionStorage.setItem(
         DRAFT_KEY,
-        JSON.stringify({ step, subjectMode, ticker, name, asOf, question, chapters, collectOnly, uploads, depth })
+        JSON.stringify({ step, subjectMode, ticker, name, asOf, question, chapters, collectOnly, uploads, analysisType })
       );
     } catch {
       /* 存储不可用时忽略 */
     }
-  }, [step, subjectMode, ticker, name, asOf, question, chapters, collectOnly, uploads, depth]);
+  }, [step, subjectMode, ticker, name, asOf, question, chapters, collectOnly, uploads, analysisType]);
+
+  // 追踪近况需要已有基准研报：切到追踪近况时读取可选档案
+  useEffect(() => {
+    if (analysisType !== "tracking" || archives !== null) return;
+    api("/api/cases")
+      .then((d) => setArchives((d.cases || []).filter((c) => c.current_version_id)))
+      .catch(() => setArchives([]));
+  }, [analysisType, archives]);
 
   // 轮询正在运行的任务，回到本页也能看到进度入口
   useEffect(() => {
@@ -215,7 +229,7 @@ export default function CoveragePage() {
       chapters: CHAPTERS.filter((c) => chapters.includes(c.id)).map((c) => c.id),
       collect_only: collectOnly,
       material_ids,
-      depth,
+      depth: analysisType === "fundamental" ? "deep" : "standard",
     };
     if (question.trim()) payload.question = question.trim();
     setSubmitting(true);
@@ -252,23 +266,61 @@ export default function CoveragePage() {
       {error && <div role="alert" className="alert error">{error}</div>}
       <section className="slab">
         {step === 1 && <>
-          <div className="scope-label"><span className="tag">研究范围</span></div>
-          <div className="choices">
-            {CHAPTERS.map(c => <label key={c.id}>
-              <input type="checkbox" checked={chapters.includes(c.id)} onChange={()=>toggleChapter(c.id)}/>
-              <span><b>{c.title.slice(2)}</b><small>{c.desc}</small></span>
-            </label>)}
-          </div>
-          <div className="quick-actions" aria-label="快捷操作">
-            <span>快捷操作</span>
-            <button type="button" onClick={selectAllChapters}>全选章节</button>
-            <button type="button" onClick={clearChapters}>清空章节</button>
-            <button type="button" onClick={quickConfirm}>快速生成</button>
-          </div>          <div className="settings">
-            <div>整篇详略 <div className="switches">
-              {[["deep","深度"],["standard","简洁"]].map(([v,label])=><button key={v} aria-pressed={depth===v} onClick={()=>setDepth(v)}>{label}</button>)}
+          <div className="settings" style={{ marginBottom: 14 }}>
+            <div>分析类型 <div className="switches">
+              {[["fundamental","基本面分析"],["tracking","追踪近况"]].map(([v,label])=><button key={v} aria-pressed={analysisType===v} onClick={()=>setAnalysisType(v)}>{label}</button>)}
             </div></div>
           </div>
+          {analysisType === "fundamental" ? (
+            <>
+              <div className="scope-label"><span className="tag">研究范围</span></div>
+              <div className="choices">
+                {CHAPTERS.map(c => <label key={c.id}>
+                  <input type="checkbox" checked={chapters.includes(c.id)} onChange={()=>toggleChapter(c.id)}/>
+                  <span><b>{c.title.slice(2)}</b><small>{c.desc}</small></span>
+                </label>)}
+              </div>
+              <div className="quick-actions" aria-label="快捷操作">
+                <span>快捷操作</span>
+                <button type="button" onClick={selectAllChapters}>全选章节</button>
+                <button type="button" onClick={clearChapters}>清空章节</button>
+                <button type="button" onClick={quickConfirm}>快速生成</button>
+              </div>
+            </>
+          ) : (
+            <div className="block">
+              <div className="block-title">追踪近况 · skills4.0 近期追踪</div>
+              <p className="muted small" style={{ marginTop: 0, lineHeight: 1.8 }}>
+                追踪近况以已有基本面研报为基准，调用近期追踪模块与 skills4.0：
+                采集最近 14 个自然日（约 10 个交易日）的公司公告、业绩预告、盘中异动、行业产业与政策资讯（保留时间戳与原文链接），
+                按 R0 / R1 生成券商个股点评式《近期简报》，并过 R01—R10 门禁；不改写基本面、不重做估值。
+              </p>
+              {archives === null && <p className="muted small">正在读取已有研报档案…</p>}
+              {archives !== null && archives.length === 0 && (
+                <p className="muted small">
+                  还没有可用于追踪的基准研报（需当前版本）。请先切回「基本面分析」完成一次研报，再来追踪近况。
+                </p>
+              )}
+              {archives !== null && archives.length > 0 && (
+                <div className="choices" style={{ marginTop: 8 }}>
+                  {archives.map((c) => (
+                    <Link
+                      key={c.case_id}
+                      href={`/new/refresh?case_id=${c.case_id}&autostart=1`}
+                      style={{ textDecoration: "none" }}
+                    >
+                      <label style={{ cursor: "pointer" }}>
+                        <span>
+                          <b>{c.subject.name}（{c.subject.ticker}）</b>
+                          <small>{c.case_id} · 基准 {c.current_version_id} · 点击进入近期追踪并自动生成简报 →</small>
+                        </span>
+                      </label>
+                    </Link>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
         </>}
         {step===2 && <>
               <div className="grid-2">
@@ -330,7 +382,7 @@ export default function CoveragePage() {
               )}
         </>}
         {step===3 && <>
-          <p>{depth==="deep"?"深度":"简洁"} · 写作规则依据 Skill 2.4</p>
+          <p>分析类型：基本面分析 · 写作规则依据 Skill 2.4</p>
               <div className="grid-2">
                 <div className="block">
                   <div className="block-title">研究标的</div>
@@ -377,9 +429,11 @@ export default function CoveragePage() {
       </section>
       <div className="desk-actions">
         {step>1 && <button className="step-action" disabled={locked} onClick={goBack}>上一步</button>}
-        <button className={step === 3 && collectOnly ? "forward" : "forward step-action"} disabled={locked || !chapters.length} onClick={step===3?submit:goNext}>
-          {submitting?"提交中…":step===3?collectOnly?"收集材料":"生成初稿":step===2?"查询资料":"下一步"}
-        </button>
+        {!(step === 1 && analysisType === "tracking") && (
+          <button className={step === 3 && collectOnly ? "forward" : "forward step-action"} disabled={locked || !chapters.length} onClick={step===3?submit:goNext}>
+            {submitting?"提交中…":step===3?collectOnly?"收集材料":"生成初稿":step===2?"查询资料":"下一步"}
+          </button>
+        )}
       </div>
     </div>
   );

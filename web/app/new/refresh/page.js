@@ -95,6 +95,20 @@ export default function TrackingPage() {
     return () => clearInterval(timer);
   }, [caseId, collecting, briefing, loadOverview]);
 
+  // 从「综合分析 → 追踪近况」跳转过来时（?autostart=1），自动触发一次近期简报生成
+  const autoStartRef = useRef(false);
+  useEffect(() => {
+    if (!caseId || !overview || autoStartRef.current) return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("autostart") !== "1") return;
+    if (overview.collect?.collecting || overview.brief_status?.running) return;
+    autoStartRef.current = true;
+    params.delete("autostart");
+    const q = params.toString();
+    window.history.replaceState(null, "", `${window.location.pathname}${q ? `?${q}` : ""}`);
+    if (overview.llm_enabled) generateBrief();
+  }, [caseId, overview]);
+
   async function refreshFeed(force = true) {
     if (!caseId) return;
     setError("");

@@ -3,7 +3,7 @@
 定位：以已有基本面研报档案为 base，按 skills4.0 四步工作流做「资讯采集 → 资讯留存 →
 近期简报生成 → R01—R10 门禁校验」，不改写基本面、不重做估值。
 
-- 采集 / 骨架 / 门禁：调用 skills4.0/scripts/recent_track.py（用户提供的 skill，保持原文件不改）。
+- 采集 / 骨架 / 门禁：调用 skills4.0/scripts/recent_track.py（仅修补 AkShare 新版日线接口名，其余逻辑不改）。
 - 判断补全：把脚本产出的「事实 + 证据 + 结构」骨架交给 DeepSeek，按 R0/R1 与 skills3.0 口径
   把〔待判〕补成有倾向的判断，再用脚本原门禁校验，最多修复一次。
 - 资讯库：沿用脚本约定 skills4.0/data/<ticker>/news.jsonl（append-only、按 pub_time 升序、带链接）。
@@ -17,7 +17,9 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
+import time
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -80,6 +82,9 @@ INDICES = [
 ]
 
 _RUN_LOCK = threading.Lock()
+_TICKER_LOCKS: dict[str, threading.Lock] = {}
+_CONFIG_LOCK = threading.Lock()
+_CONFIG_CACHE: dict[str, dict[str, Any]] = {}
 _COLLECTING: set[str] = set()
 _BRIEFING: set[str] = set()
 
@@ -149,11 +154,40 @@ def _read_json(path: Path) -> Any:
         return None
 
 
-def _write_json(path: Path, data: Any) -> None:
+def _write_text_atomic(path: Path, text: str) -> None:
+    """原子写文件：唯一临时文件名 + 重试替换（Windows 上并发轮询/杀毒占用时 replace 会短暂拒绝访问）。"""
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-    tmp.replace(path)
+    fd, tmp_name = tempfile.mkstemp(prefix=path.name + ".", suffix=".tmp", dir=str(path.parent))
+    tmp = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        for attempt in range(5):
+            try:
+                os.replace(tmp, path)
+                return
+            except PermissionError:
+                time.sleep(0.05 * (attempt + 1))
+        os.replace(tmp, path)
+    finally:
+        if tmp.exists():
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+
+
+def _write_json(path: Path, data: Any) -> None:
+    _write_text_atomic(path, json.dumps(data, ensure_ascii=False, indent=2))
+
+
+def _ticker_lock(ticker: str) -> threading.Lock:
+    with _RUN_LOCK:
+        lock = _TICKER_LOCKS.get(ticker)
+        if lock is None:
+            lock = threading.Lock()
+            _TICKER_LOCKS[ticker] = lock
+        return lock
 
 
 def _read_jsonl(path: Path) -> list[dict[str, Any]]:
@@ -225,12 +259,19 @@ def extract_risks(snapshot: Any) -> list[str]:
             risks.append(f"R{len(risks) + 1} {text[:60]}")
     if not risks:
         for block in (getattr(snapshot, "blocks", None) or []):
-            if getattr(block, "kind", "") != "risk":
+            kind = getattr(block, "kind", "")
+            block_id = str(getattr(block, "block_id", "") or "")
+            title = str(getattr(block, "title", "") or "")
+            if kind != "risk" and "风险" not in title and "RISK" not in block_id.upper():
                 continue
-            text = _strip_placeholders(getattr(block, "text_template", "") or "")
-            for piece in re.split(r"[；;\n]", text):
-                piece = piece.strip().rstrip("。")
-                if 4 <= len(piece):
+            raw = _strip_placeholders(getattr(block, "text_template", "") or getattr(block, "text", "") or "")
+            # 真实研报的风险章节是「相关已核验论断与风险线索：… 缺口：…」，只取论断部分
+            raw = raw.split("缺口：")[0]
+            raw = re.sub(r"^[^：:]{0,20}[：:]", "", raw.strip(), count=1)
+            raw = re.sub(r"\[E\d+\]", "", raw)
+            for piece in re.split(r"[；;\n]", raw):
+                piece = piece.strip().rstrip("。，,")
+                if len(piece) >= 6:
                     risks.append(f"R{len(risks) + 1} {piece[:60]}")
                 if len(risks) >= 4:
                     break
@@ -331,16 +372,16 @@ def _write_base_files(snapshot: Any, base_dir: Path, settings: Any, ticker: str)
         meta["shares_total"] = overrides["shares_total"]
     registry["meta"] = meta
     registry.setdefault("vars", {})
+    reg_path = base_dir / "registry.yaml"
+    src_path = base_dir / "sources.yaml"
     try:
         import yaml
 
-        reg_path = base_dir / "registry.yaml"
-        reg_path.write_text(yaml.safe_dump(registry, allow_unicode=True, sort_keys=False), encoding="utf-8")
-        src_path = base_dir / "sources.yaml"
-        src_path.write_text(yaml.safe_dump({"sources": sources}, allow_unicode=True, sort_keys=False), encoding="utf-8")
+        _write_text_atomic(reg_path, yaml.safe_dump(registry, allow_unicode=True, sort_keys=False))
+        _write_text_atomic(src_path, yaml.safe_dump({"sources": sources}, allow_unicode=True, sort_keys=False))
     except Exception:
-        reg_path.write_text(json.dumps(registry, ensure_ascii=False, indent=2), encoding="utf-8")
-        src_path.write_text(json.dumps({"sources": sources}, ensure_ascii=False, indent=2), encoding="utf-8")
+        _write_text_atomic(reg_path, json.dumps(registry, ensure_ascii=False, indent=2))
+        _write_text_atomic(src_path, json.dumps({"sources": sources}, ensure_ascii=False, indent=2))
 
     lines = [f"# {meta.get('name')}（{getattr(getattr(snapshot, 'subject', None), 'ticker', '')}）基准研报", ""]
     lines.append(f"> 档案 {getattr(snapshot, 'case_id', '')} · 版本 {getattr(snapshot, 'version_id', '')} · 数据截止 {meta.get('data_cutoff')}")
@@ -358,18 +399,43 @@ def _write_base_files(snapshot: Any, base_dir: Path, settings: Any, ticker: str)
     safe_name = re.sub(r"[^\w\u4e00-\u9fff-]+", "_", str(meta.get("name") or "基准")) or "基准"
     version_id = str(getattr(snapshot, "version_id", "") or "base")
     report_path = base_dir / f"{safe_name}_{version_id}_基准研报.md"
-    report_path.write_text("\n".join(lines), encoding="utf-8")
+    _write_text_atomic(report_path, "\n".join(lines))
     return {"registry": str(reg_path.resolve()), "sources": str(src_path.resolve()), "report": str(report_path.resolve())}
 
 
 def build_config(snapshot: Any, settings: Any, case_id: str) -> tuple[dict[str, Any], Path]:
-    """按基准快照生成 skills4.0 config.yaml（含 base 锚点、逻辑、风险、监测关键词）。"""
+    """按基准快照生成 skills4.0 config.yaml（含 base 锚点、逻辑、风险、监测关键词）。
+
+    同一档案版本会按快照内容缓存：页面轮询 overview 时不再反复写 2MB+ 的 base 文件。
+    """
     subject = getattr(snapshot, "subject", None)
     if subject is None or str(getattr(subject, "market", "")).upper() == "DEMO":
         raise TrackingError("近期追踪暂不支持演示标的（DEMO）", 422, "UNSUPPORTED_SUBJECT")
     ticker = ticker_key(subject)
     code = ticker.split(".")[0]
     cdir = case_dir(settings, case_id)
+    opath = overrides_path(settings, ticker)
+    try:
+        overrides_mtime = opath.stat().st_mtime_ns if opath.exists() else 0
+    except OSError:
+        overrides_mtime = 0
+    fingerprint = "|".join(
+        [
+            str(getattr(snapshot, "version_id", "") or ""),
+            str(getattr(snapshot, "as_of", "")),
+            str(getattr(snapshot, "created_at", "") or ""),
+            ticker,
+            str(overrides_mtime),
+        ]
+    )
+    cfg_path = cdir / "config.yaml"
+    cache_key = str(cdir.resolve())
+    with _CONFIG_LOCK:
+        cached = _CONFIG_CACHE.get(cache_key)
+        if cached and cached.get("fingerprint") == fingerprint and cfg_path.exists():
+            base = cached["cfg"].get("base", {})
+            if all(Path(str(base.get(k, ""))).exists() for k in ("registry", "sources", "report")):
+                return cached["cfg"], cached["cfg_path"]
     base_paths = _write_base_files(snapshot, cdir / "base", settings, ticker)
     overrides = _load_overrides(settings, ticker)
     logics = overrides.get("logic") or extract_logics(snapshot)
@@ -426,13 +492,14 @@ def build_config(snapshot: Any, settings: Any, case_id: str) -> tuple[dict[str, 
             "max_announcement_content": int(overrides.get("max_announcement_content", 15)),
         },
     }
-    cfg_path = cdir / "config.yaml"
     try:
         import yaml
 
-        cfg_path.write_text(yaml.safe_dump(cfg, allow_unicode=True, sort_keys=False), encoding="utf-8")
+        _write_text_atomic(cfg_path, yaml.safe_dump(cfg, allow_unicode=True, sort_keys=False))
     except Exception as exc:  # pragma: no cover
         raise TrackingError(f"生成监测配置失败：{exc}", 500, "CONFIG_FAILED") from exc
+    with _CONFIG_LOCK:
+        _CONFIG_CACHE[cache_key] = {"fingerprint": fingerprint, "cfg": cfg, "cfg_path": cfg_path}
     return cfg, cfg_path
 
 
@@ -473,29 +540,35 @@ def read_news_stats(ticker: str) -> dict[str, Any]:
 
 
 def fetch_ticker(settings: Any, case_id: str, snapshot: Any, days: int = DEFAULT_FEED_DAYS) -> dict[str, Any]:
-    """执行一次 skills4.0 fetch（六通道采集，按时间戳升序落盘）。"""
-    cfg, cfg_path = build_config(snapshot, settings, case_id)
-    ticker = cfg["meta"]["ticker"]
-    before = len(_read_jsonl(_news_path(ticker)))
-    started = now_str()
-    result = run_script(["fetch", "--config", str(cfg_path), "--days", str(days)], timeout=300)
-    after = read_news_stats(ticker)
-    cdir = case_dir(settings, case_id)
-    status = {
-        "status": "ok" if result["ok"] else "error",
-        "started_at": started,
-        "finished_at": now_str(),
-        "days": days,
-        "ticker": ticker,
-        "new_count": max(0, after["total"] - before),
-        "total": after["total"],
-        "stdout": result["stdout"][-4000:],
-        "stderr": result["stderr"][-2000:],
-        "errors": (after.get("fetch_error") or {}).get("errors", []) if isinstance(after.get("fetch_error"), dict) else [],
-        "last_fetched_at": after.get("last_fetched_at"),
-    }
-    _write_json(cdir / "collect_status.json", status)
-    return status
+    """执行一次 skills4.0 fetch（六通道采集，按时间戳升序落盘）。
+
+    同一标的串行执行：后端定时监控、页面自动补抓与同步接口可能同时触发，
+    串行可避免并发写 config / news.jsonl / collect_status.json。
+    """
+    key = ticker_key(getattr(snapshot, "subject", None))
+    with _ticker_lock(key):
+        cfg, cfg_path = build_config(snapshot, settings, case_id)
+        ticker = cfg["meta"]["ticker"]
+        before = len(_read_jsonl(_news_path(ticker)))
+        started = now_str()
+        result = run_script(["fetch", "--config", str(cfg_path), "--days", str(days)], timeout=300)
+        after = read_news_stats(ticker)
+        cdir = case_dir(settings, case_id)
+        status = {
+            "status": "ok" if result["ok"] else "error",
+            "started_at": started,
+            "finished_at": now_str(),
+            "days": days,
+            "ticker": ticker,
+            "new_count": max(0, after["total"] - before),
+            "total": after["total"],
+            "stdout": result["stdout"][-4000:],
+            "stderr": result["stderr"][-2000:],
+            "errors": (after.get("fetch_error") or {}).get("errors", []) if isinstance(after.get("fetch_error"), dict) else [],
+            "last_fetched_at": after.get("last_fetched_at"),
+        }
+        _write_json(cdir / "collect_status.json", status)
+        return status
 
 
 # ---------------------------------------------------------------------------
@@ -679,7 +752,7 @@ def _skill_text(name: str) -> str:
 
 def _skill3_excerpt() -> str:
     """skills3.0 持续覆盖层：只取与简报写作直接相关的接口契约与单季/累计口径。"""
-    p = PROJECT_ROOT / "skills3.0" / "T0-全局约束与口径管理.new.md"
+    p = PROJECT_ROOT / "skills3.0" / "T0-全局约束与口径管理.md"
     try:
         lines = p.read_text(encoding="utf-8").splitlines()
     except Exception:

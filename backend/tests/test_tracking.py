@@ -166,3 +166,62 @@ def test_brief_requires_llm_key(tmp_path):
     with pytest.raises(tracking.TrackingError) as exc:
         tracking._call_llm_brief(_settings(tmp_path), {"meta": {}, "base": {}}, snap, "# 骨架")
     assert exc.value.code == "LLM_DISABLED"
+
+
+def test_extract_risks_falls_back_to_chapter_block():
+    """真实研报风险章节是 kind=chapter：去掉「缺口：」与角标后提取风险条目。"""
+    risk_block = SimpleNamespace(
+        kind="chapter",
+        block_id="BLK-CH-RISKS",
+        title="风险与反证",
+        text_template="相关已核验论断与风险线索：2026年前三季度归母净利润同比下降24.20%[E121]；电价下降导致发电收入减少[E127]。 缺口：公司未披露分板块成本拆分",
+    )
+    snap = SimpleNamespace(risks=[], blocks=[risk_block])
+    risks = tracking.extract_risks(snap)
+    assert len(risks) == 2
+    assert risks[0].startswith("R1 ") and "归母净利润" in risks[0]
+    assert "[E" not in risks[0]
+    assert all("缺口" not in r for r in risks)
+
+
+def test_build_config_reuses_cache_for_same_version(tmp_path, monkeypatch):
+    snap = _fake_snapshot()
+    settings = _settings(tmp_path)
+    cfg1, path1 = tracking.build_config(snap, settings, "CASE-T02")
+    calls = {"n": 0}
+    original = tracking._write_base_files
+
+    def boom(*args, **kwargs):
+        calls["n"] += 1
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(tracking, "_write_base_files", boom)
+    cfg2, path2 = tracking.build_config(snap, settings, "CASE-T02")
+    assert calls["n"] == 0  # 同版本命中缓存，不重写 2MB+ base 文件
+    assert path1 == path2 and cfg2["base"]["risks"] == cfg1["base"]["risks"]
+    # 版本变化后必须重建
+    snap.version_id = "V2"
+    tracking.build_config(snap, settings, "CASE-T02")
+    assert calls["n"] == 1
+
+
+def test_write_json_survives_concurrent_writers(tmp_path):
+    path = tmp_path / "collect_status.json"
+    errors = []
+
+    def worker(idx: int) -> None:
+        try:
+            for i in range(30):
+                tracking._write_json(path, {"worker": idx, "i": i, "text": "中" * 200})
+        except Exception as exc:  # noqa: BLE001
+            errors.append(exc)
+
+    import threading
+
+    threads = [threading.Thread(target=worker, args=(i,)) for i in range(6)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert not errors
+    assert isinstance(tracking._read_json(path), dict)
