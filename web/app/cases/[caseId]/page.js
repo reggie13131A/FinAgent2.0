@@ -23,6 +23,44 @@ const MODE_LABEL = {
   refresh: "近期追踪",
 };
 
+function Quote({ text }) {
+  if (!/[\x00-\x08\x0B\x0E-\x1F\uFFFD]/.test(text)) return text;
+  return (
+    <details onClick={e => e.stopPropagation()}>
+      <summary className="muted small">疑似 PDF 编码异常，展开查看提取文本</summary>
+      {text}
+    </details>
+  );
+}
+
+function Pager({ count, page, setPage, size }) {
+  const total = Math.ceil(count / size);
+  if (total < 2) return null;
+  return (
+    <div className="row" style={{ marginBlock: 12 }}>
+      <button className="btn small" disabled={!page} onClick={() => setPage(page - 1)}>上一页</button>
+      <span className="muted small">第 {page + 1} / {total} 页 · 共 {count} 条</span>
+      <button className="btn small" disabled={page + 1 >= total} onClick={() => setPage(page + 1)}>下一页</button>
+    </div>
+  );
+}
+
+function Appendix({ block, onRef }) {
+  const [page, setPage] = useState(0);
+  const size = 15;
+  return (
+    <div className="block">
+      <Pager count={block.refs.length} page={page} size={size} setPage={setPage} />
+      {block.refs.slice(page * size, (page + 1) * size).map(ref => (
+        <div className="block-text" key={ref.id} style={{ marginBottom: 12 }}>
+          <button className="chip evidence" onClick={() => onRef(ref)}>[{ref.marker}] 原文</button>{" "}
+          <Quote text={ref.quote} />
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export default function CasePage() {
   const params = useParams();
   const caseId = params.caseId;
@@ -41,6 +79,9 @@ export default function CasePage() {
   const [question, setQuestion] = useState("");
   const [qa, setQa] = useState(null);
   const [qaBusy, setQaBusy] = useState(false);
+  const [evidencePage, setEvidencePage] = useState(0);
+  const [rejectedPage, setRejectedPage] = useState(0);
+  const evidencePageSize = 50;
 
   useEffect(() => {
     api(`/api/cases/${caseId}`)
@@ -60,6 +101,8 @@ export default function CasePage() {
     setDiff(null);
     setExportMsg(null);
     setQa(null);
+    setEvidencePage(0);
+    setRejectedPage(0);
     api(`/api/cases/${caseId}/versions/${versionId}`)
       .then((v) => {
         setView(v);
@@ -125,21 +168,35 @@ export default function CasePage() {
   }
 
   async function handleExport(delivery) {
+    function updateAudit(status) {
+      if (delivery === "formal" && status) {
+        setView(old => old?.case_id === caseId && old.version_id === versionId
+          ? { ...old, audit_status: status } : old);
+      }
+    }
     setExportBusy(true);
     setExportMsg(null);
     try {
       const blob = await downloadExport(caseId, versionId, delivery);
+      updateAudit("passed");
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `${caseId}-${versionId}-工作底稿.docx`;
+      const fileLabel = delivery === "formal" ? "正式报告" : delivery === "draft" ? "券商格式底稿-DRAFT" : "工作底稿";
+      a.download = `${caseId}-${versionId}-${fileLabel}.docx`;
       document.body.appendChild(a);
       a.click();
       a.remove();
       URL.revokeObjectURL(url);
-      setExportMsg({ type: "ok", text: `已导出 ${caseId}-${versionId} 工作底稿（.docx）。导出后已回读校验标题、版本、正文、数字与引用角标。` });
+      setExportMsg({
+        type: "ok",
+        text: delivery === "formal" ? "审计通过，已导出正式报告。" : delivery === "draft"
+          ? `已导出 ${caseId}-${versionId} 券商格式底稿（.docx）。已完成正文、引用、图表和链接回读校验。`
+          : `已导出 ${caseId}-${versionId} 工作底稿（.docx）。导出后已回读校验标题、版本、正文、数字与引用角标。`,
+      });
     } catch (err) {
       const payload = err.payload || {};
+      updateAudit(payload.audit_status);
       setExportMsg({
         type: "error",
         text: payload.error || err.message,
@@ -321,7 +378,9 @@ export default function CasePage() {
                   <span className="pill neutral">{blocks.length} 段</span>
                 </div>
                 {blocks.map((b) => (
-                  <BlockCard key={b.block_id} block={b} onRef={openRef} />
+                  b.block_id === "BLK-DEEP-APPENDIX" && b.refs?.length
+                    ? <Appendix key={b.block_id} block={b} onRef={openRef} />
+                    : <BlockCard key={b.block_id} block={b} onRef={openRef} />
                 ))}
               </div>
             );
@@ -343,8 +402,8 @@ export default function CasePage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {view.gaps.map((g) => (
-                    <tr key={g.gap_id}>
+                  {view.gaps.map((g, index) => (
+                    <tr key={`${g.gap_id || "gap"}-${index}`}>
                       <td><span className="pill neutral">{g.kind}</span></td>
                       <td>{g.description}</td>
                       <td>{g.material_to_conclusion ? "是" : "否"}</td>
@@ -581,11 +640,14 @@ export default function CasePage() {
               <StatusPill status={view.audit_status} />
             </div>
             <p className="muted small" style={{ marginTop: 0 }}>
-              首版仅开放<strong>工作底稿</strong>（.docx），由已保存快照生成并回读校验。正式交付由 <strong>Skill 2.4 门禁</strong>（yanbao-writer v2.4 · validate_report.py）真实校验 B1–B28（含 B28 三表模型留痕），并把快照映射为 registry.yaml / sources.yaml 台账；未通过时返回 409 并列出真实校验原因。
+              可分别导出普通工作底稿或券商格式草稿（.docx）。正式交付由 <strong>Skill 2.4 门禁</strong>（yanbao-writer v2.4 · validate_report.py）真实校验 B1–B28（含 B28 三表模型留痕），并把快照映射为 registry.yaml / sources.yaml 台账；未通过时返回 409 并列出真实校验原因。
             </p>
             <div className="row">
               <button className="btn primary" disabled={exportBusy} onClick={() => handleExport("worksheet")}>
                 {exportBusy ? "生成中…" : "导出工作底稿（.docx）"}
+              </button>
+              <button className="btn" disabled={exportBusy} onClick={() => handleExport("draft")}>
+                导出券商格式草稿（.docx）
               </button>
               <button className="btn" disabled={exportBusy} onClick={() => handleExport("formal")}>
                 尝试正式交付（查看门禁）
@@ -662,10 +724,10 @@ export default function CasePage() {
                 </tr>
               </thead>
               <tbody>
-                {(view.citations || []).map((c) => (
+                {(view.citations || []).slice(evidencePage * evidencePageSize, (evidencePage + 1) * evidencePageSize).map((c) => (
                   <tr key={c.marker} style={{ cursor: "pointer" }} onClick={() => setEvidenceId(c.evidence_id)}>
                     <td><span className="pill info">[{c.marker}]</span></td>
-                    <td>{c.quote}</td>
+                    <td><Quote text={c.quote} /></td>
                     <td>{c.source_title}<div className="muted small">{c.publisher} · {c.doc_type}</div></td>
                     <td>
                       {c.locator.locator_type}
@@ -680,6 +742,13 @@ export default function CasePage() {
                 ))}
               </tbody>
             </table>
+            {(view.citations || []).length > evidencePageSize && (
+              <div className="row" style={{ justifyContent: "space-between", marginTop: 12 }}>
+                <button className="btn small" disabled={evidencePage === 0} onClick={() => setEvidencePage((p) => p - 1)}>上一页</button>
+                <span className="muted small">第 {evidencePage + 1} / {Math.ceil(view.citations.length / evidencePageSize)} 页，当前显示 {Math.min(evidencePage * evidencePageSize + 1, view.citations.length)}–{Math.min((evidencePage + 1) * evidencePageSize, view.citations.length)} 条</span>
+                <button className="btn small" disabled={(evidencePage + 1) * evidencePageSize >= view.citations.length} onClick={() => setEvidencePage((p) => p + 1)}>下一页</button>
+              </div>
+            )}
           </div>
           {view.rejected_evidence && view.rejected_evidence.length > 0 && (
             <div className="card">
@@ -687,14 +756,15 @@ export default function CasePage() {
                 <h2>未准入记录（不进正文）</h2>
                 <span className="pill warn">{view.rejected_evidence.length} 条</span>
               </div>
+              <Pager count={view.rejected_evidence.length} page={rejectedPage} size={evidencePageSize} setPage={setRejectedPage} />
               <table className="data">
                 <thead><tr><th>证据</th><th>原因</th><th>原文</th></tr></thead>
                 <tbody>
-                  {view.rejected_evidence.map((e) => (
+                  {view.rejected_evidence.slice(rejectedPage * evidencePageSize, (rejectedPage + 1) * evidencePageSize).map((e) => (
                     <tr key={e.evidence_id}>
                       <td className="mono">{e.evidence_id}</td>
                       <td>{e.reason}</td>
-                      <td className="small">{e.quote}</td>
+                      <td className="small"><Quote text={e.quote} /></td>
                     </tr>
                   ))}
                 </tbody>

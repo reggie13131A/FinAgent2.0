@@ -8,14 +8,14 @@ const links = [
   ["/analysis", "综合分析", "M12 3l9 5-9 5-9-5 9-5 M3 13l9 5 9-5 M3 17l9 5 9-5"],
   ["/new/refresh", "近期追踪", "M3 4v6h6 M21 20v-6h-6 M3 10a9 9 0 0 1 16-4 M21 14a9 9 0 0 1-16 4"],
   ["/portfolio", "仓位方案", "M4 7h16v13H4z M9 7V4h6v3 M4 12h16 M10 12v2h4v-2"],
-  ["/#archives", "研究档案", "M3 4h18v5H3z M5 9v11h14V9 M10 13h4"],
+  ["/archives", "研究档案", "M3 4h18v5H3z M5 9v11h14V9 M10 13h4"],
 ];
 
 function Icon({d}) {
   return <svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round"><path d={d}/></svg>;
 }
 
-export default function Sidebar({path, switchTheme}) {
+export default function Sidebar({path, switchTheme, runMode}) {
   const [expanded, setExpanded] = useState(true);
   useEffect(() => {
     const narrow = window.matchMedia("(max-width:1100px)");
@@ -24,7 +24,9 @@ export default function Sidebar({path, switchTheme}) {
     narrow.addEventListener("change", sync);
     return () => narrow.removeEventListener("change", sync);
   }, []);
-  const active = path === "/workspace" ? "/new/coverage" : path.startsWith("/cases/") ? "/#archives" : path;
+  const runPaths = { coverage: "/new/coverage", verify: "/analysis", refresh: "/new/refresh" };
+  const active = path.startsWith("/runs/") ? runPaths[runMode] :
+    path === "/workspace" ? "/new/coverage" : path.startsWith("/cases/") ? "/archives" : path;
   return <aside className={`dashboard-side ${expanded ? "" : "is-collapsed"}`} aria-label="工作台侧栏">
     <div className="side-menu">
       <button className="side-toggle" aria-expanded={expanded} aria-label={expanded ? "收起导航" : "展开导航"} onClick={()=>setExpanded(!expanded)}><Icon d="M3 4h18v16H3z M9 4v16"/><span>导航</span></button>

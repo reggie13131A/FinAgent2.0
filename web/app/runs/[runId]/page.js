@@ -3,7 +3,8 @@ import Progress from "../../../components/progress";
 
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
+import { RunModeContext } from "../../../components/nav";
 import { api, streamRunEvents } from "../../../lib/api";
 import { StatusPill } from "../../../components/ui";
 
@@ -26,6 +27,11 @@ export default function RunPage() {
   const router = useRouter();
   const runId = params.runId;
   const [run, setRun] = useState(null);
+  const setRunMode = useContext(RunModeContext);
+  useEffect(() => {
+    setRunMode(run?.mode);
+    return () => setRunMode(null);
+  }, [run?.mode, setRunMode]);
   const [events, setEvents] = useState([]);
   const [error, setError] = useState(null);
   const [streamError, setStreamError] = useState(null);
@@ -60,7 +66,8 @@ export default function RunPage() {
       if (cancelled) return;
       if (r && (r.status === "succeeded" || r.status === "failed")) return;
       abort = streamRunEvents(runId, {
-        onEvent: (ev) => {
+        onEvent: (ev, name) => {
+          if (name === "ping" || ev.id == null) return;
           setEvents((prev) => {
             if (prev.some((x) => x.id === ev.id)) return prev;
             return [...prev, ev].sort((a, b) => a.id - b.id);
@@ -91,7 +98,7 @@ export default function RunPage() {
   }, [runId]);
 
   function stageState(stageId) {
-    const evs = events.filter((e) => e.node === stageId);
+    const evs = events.filter((e) => e.node === stageId && !(stageId === "investigate" && /任务 T-/.test(e.message)));
     if (evs.some((e) => e.status === "failed")) return "failed";
     if (evs.some((e) => e.status === "succeeded")) return "done";
     if (evs.some((e) => e.status === "running")) return "active";

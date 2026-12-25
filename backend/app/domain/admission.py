@@ -87,10 +87,17 @@ def _availability(source: Source, ev: Evidence, as_of: datetime) -> tuple[bool, 
     return True, disclosed, ""
 
 
+def garbled_text(text: str) -> bool:
+    """与证据列表一致。保留正常换行、制表和分页符。"""
+    return bool(re.search(r"[\x00-\x08\x0b\x0e-\x1f\ufffd]", text))
+
+
 def _locatable(ev: Evidence, source: Source) -> tuple[bool, str]:
     loc = ev.locator
     if not ev.quote or not ev.quote.strip():
         return False, "缺少原文引文，无法定位正文"
+    if garbled_text(ev.quote):
+        return False, "疑似乱码，已跳过该片段，请核对原始文件"
     if not loc.quote or not loc.quote.strip():
         return False, "缺少定位信息中的原文"
     if loc.locator_type == "pdf_page" and (loc.page is None or loc.page <= 0):

@@ -40,7 +40,7 @@ try:
 except ImportError:  # pragma: no cover
     yaml = None
 
-CITE_RE = re.compile(r"\[(S\d{1,3})\]")
+CITE_RE = re.compile(r"\[(S\d+)\]")
 SEC_RE = re.compile(r"^\s*(\d+(?:\.\d+){1,3})(?=[\s、.．])")
 SEC1_RE = re.compile(r"^\s*(\d{1,2})[、.．]\s*\S")
 CN_SEC_RE = re.compile(r"^\s*([一二三四五六七八九十]+)、")

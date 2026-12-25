@@ -65,6 +65,16 @@ CTX = AdmissionContext(subject=Subject(market="DEMO", ticker="DEMO01", name="甲
 # ---------------------------------------------------------------------------
 
 
+def test_garbled_fragments_excluded_without_losing_other_pages():
+    src = make_source()
+    clean = make_evidence(quote="营业收入\t100万元\n毛利率 20%")
+    bad = [make_evidence("EVD-2", quote="乱码\x13\x10"), make_evidence("EVD-3", quote="数字\ufffd")]
+    result = admit_evidence([clean, *bad], {src.source_id: src}, CTX)
+    assert [e.evidence_id for e in result.admitted] == ["EVD-1"]
+    assert len(result.rejected) == 2
+    assert all("乱码" in e.admission_reason for e in result.rejected)
+
+
 def test_sample_b_calculations():
     volume = Decimal("1000000")
     base_price = Decimal("10")

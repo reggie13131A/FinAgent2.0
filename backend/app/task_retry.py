@@ -15,11 +15,16 @@ def retry_info(store, case_id, version_id):
     errors = {d["task_id"]: d["error"] for d in f.get("diagnostics", []) if d.get("task_id") and d.get("error")}
     if f.get("service_limited"):
         errors.update(dict.fromkeys(brief.get("required_task_ids", []), "service_limited"))
+    for tid in brief.get("required_task_ids", []):
+        result = store.get_scratch(rid, "task_result:" + tid) or {}
+        batch = result.get("batch") or {}
+        if result.get("status") == "succeeded" and not any(v for k, v in batch.items() if k != "task_id"):
+            errors[tid] = "empty_batch"
     failed = []
     for tid in brief.get("required_task_ids", []):
         if tid in errors and tid in TASKS:
             reason = "请求超时" if "timeout" in errors[tid].lower() else "任务执行失败"
-            failed.append(dict(task_id=tid, title=TASKS[tid].title, reason=reason))
+            failed.append(dict(task_id=tid, title=TASKS[tid].title, reason="模型返回空结果" if errors[tid] == "empty_batch" else reason))
     return {"run_id": rid, "failed": failed}
 
 
@@ -59,17 +64,18 @@ def investigate_retry(rt, rid):
 
 
 def merge_findings(old, new, selected, rid):
-    """只替换所选任务的失败记录，保留原论断 ID 和未选任务的错误。"""
-    if new.get("service_limited"):
-        raise RuntimeError("模型服务不可用，原版本已保留")
+    """合并补跑结果。失败任务保留原内容，并把本次失败作为新缺口提交。"""
     failed = {d.get("task_id") for d in new["diagnostics"] if d.get("error")}
     if not set(selected) <= set(new.get("task_ids", [])):
         raise RuntimeError("补跑结果不完整，原版本已保留")
-    if not set(selected) - failed:
-        raise RuntimeError("补跑任务仍失败，原版本已保留，可稍后重试")
-    merged = dict(new)
+    # 即使全部补跑任务失败，也继续生成一个新版本。原版本的有效论断
+    # 保持不变，失败原因通过 diagnostics/gaps 暴露，用户可以继续重试。
+    merged = dict(old)
+    merged.pop("service_limited", None)
     merged["diagnostics"] = [d for d in old["diagnostics"] if d.get("task_id") not in selected] + new["diagnostics"]
     merged["task_ids"] = list(dict.fromkeys(old.get("task_ids", []) + new["task_ids"]))
+    if new.get("service_limited"):
+        merged["service_limited"] = new["service_limited"]
     gaps = []
     for gap in old.get("gaps", []):
         if gap["kind"] in ("service_limited", "tool_failure") and set(gap["affected"]) & set(selected):
@@ -102,6 +108,10 @@ def finish_retry(rt, rid):
     old = store.get_scratch(retry["source_run"], "findings")
     new = store.get_scratch(rid, "retry_result") or store.get_scratch(rid, "findings")
     store.put_scratch(rid, "retry_result", new)
+    info = retry_info(store, run["case_id"], retry["version_id"])
+    for t in info["failed"]:
+        if not any(d.get("task_id") == t["task_id"] for d in old["diagnostics"]):
+            old["diagnostics"].append({"task_id": t["task_id"], "error": t["reason"]})
     merged = merge_findings(old, new, retry["task_ids"], rid)
     store.put_scratch(rid, "findings", merged)
     state = dict(run_id=rid, case_id=run["case_id"], repair_count=1)

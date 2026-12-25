@@ -2233,10 +2233,18 @@ def _build_chapter_block(
         elif fin_claims:
             parts.append("财务与经营数据（已披露事实与可复算推算）：")
         else:
-            parts.append("暂不能判断：缺少可用的基期财务数据。")
+            available_ids = {e.evidence_id for e in admitted}
+            for key, label in (("operating_revenue_cny", "营业收入"),
+                               ("net_profit_attributable_cny", "归母净利润"), ("ocf_cny", "经营现金流量净额")):
+                v = var_map.get(key)
+                if (v and v.source_evidence_id in available_ids and v.period and v.provenance == "evidence"
+                        and v.period_type in {"annual", "cumulative"} and v.consolidation == "合并"):
+                    parts.append(f"截至{v.period}，年初至期末合并{label}{{v:{key}}}{{e:{v.source_evidence_id}}}。")
+            if not parts:
+                parts.append("暂不能判断：缺少可用的基期财务数据。")
         if fin_claims:
             parts.append("；".join(_claim_text(c) for c in fin_claims) + "。")
-        parts.append("估值：缺少完整三表、股本与同期市价输入，完整 DCF/三表模型不在首版能力内，估值模型缺口保留。")
+        parts.append("估值：历史财报和敏感性情景不能单独确定目标价，尚未完成完整 DCF 估值。")
         return Block(block_id=bid, kind="chapter", title=title, chapter=chapter, text_template=" ".join(parts), meta={"available": True})
     if chapter == "risks":
         risk_claims = _task_claims("T-RISK", limit=6)

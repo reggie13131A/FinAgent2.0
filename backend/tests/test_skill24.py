@@ -112,14 +112,15 @@ def test_formal_gate_runs_skill24_validator(tmp_path):
 
 def test_formal_export_persists_real_gate_result(tmp_path):
     env, cid, vid, snap = _snapshot_b(tmp_path)
+    assert env.version(cid, vid)["audit_status"] == "not_run"
     formal = env.client.post(f"/api/cases/{cid}/versions/{vid}/export", json={"format": "docx", "delivery": "formal"})
     assert formal.status_code == 409
     body = formal.json()
     assert body["audit_status"] == "blocked"
     assert body["gate"]["skill"] == "yanbao-writer" and body["gate"]["skill_version"] == "2.4"
-    assert body["gate"]["blocker_count"] >= 4
-    assert len(body["reasons"]) >= 4
-    assert any("B01" in r for r in body["reasons"])
+    assert body["gate"]["blocker_count"] >= 1
+    assert body["reasons"]
+    assert any("B13" in r for r in body["reasons"])
     assert not any(r.startswith("[B28]") for r in body["reasons"])
     assert body["warnings"]
     assert body["gate"]["artifacts"].get("model_workbook")

@@ -119,8 +119,20 @@ def build_sources(snapshot: Snapshot) -> dict[str, dict[str, Any]]:
     def _marker_no(marker: str) -> int:
         return int(marker[1:]) if marker[1:].isdigit() else 0
 
+    needed = {v.source_evidence_id for v in snapshot.variables if v.source_evidence_id}
+    for b in snapshot.blocks:
+        needed.update(b.evidence_ids)
+    for c in snapshot.claims:
+        needed.update(c.support_evidence_ids)
+    for h in snapshot.hypotheses:
+        needed.update(h.support_evidence_ids)
+    for e in snapshot.evidence:
+        if "同行估值|" in e.quote:
+            needed.add(e.evidence_id)
+    ordered = [eid for _, eid in sorted(snapshot.citation_map.items(), key=lambda kv: _marker_no(kv[0])) if eid in needed]
+    ordered += [eid for _, eid in sorted(snapshot.citation_map.items(), key=lambda kv: _marker_no(kv[0])) if eid not in needed]
     sources: dict[str, dict[str, Any]] = {}
-    for marker, eid in sorted(snapshot.citation_map.items(), key=lambda kv: _marker_no(kv[0])):
+    for idx, eid in enumerate(ordered, 1):
         ev = ev_by_id.get(eid)
         if ev is None:
             continue
@@ -129,7 +141,7 @@ def build_sources(snapshot: Snapshot) -> dict[str, dict[str, Any]]:
         simulated = bool(ev.simulated or (src and src.simulated))
         stype, level = _source_class(ev, doc_type, simulated)
         when = (src.disclosed_at if src and src.disclosed_at else None) or ev.available_at
-        sources[f"S{marker[1:]}"] = {
+        sources[f"S{idx}"] = {
             "type": stype,
             "title": (src.title if src else "") or ev.source_id,
             "doc_no": "",
@@ -391,10 +403,15 @@ def run_formal_gate(snapshot: Snapshot, docx_path: str | Path, out_dir: str | Pa
             {"code": "GATE-ERROR", "msg": f"校验器异常退出（退出码 {returncode}）", **({"detail": detail} if detail else {})}
         )
 
+    # 文档结构通过不代表研究任务已产出。禁止仅有自动图表的空报告正式交付。
+    if snapshot.mode == "coverage" and not any(
+        c.verification_status == "verified" and c.support_evidence_ids for c in snapshot.claims
+    ):
+        blockers.append({"code": "RESEARCH", "msg": "没有已核验且带证据的研究论断，请先补跑分析任务"})
+    if snapshot.check_status != "passed":
+        blockers.append({"code": "CHECK", "msg": "工作底稿基础检查未通过"})
     status = "passed" if (returncode == 0 and not blockers) else "blocked"
     reasons = _group_reasons(blockers)
-    if snapshot.check_status != "passed":
-        reasons.insert(0, "工作底稿基础检查未通过（回读校验未通过，正式交付不得跳过）")
     return {
         **base,
         "status": status,

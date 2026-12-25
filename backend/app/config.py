@@ -23,6 +23,9 @@ class Settings:
     model_timeout_seconds: int = field(default_factory=lambda: max(1, _env_int("MODEL_TIMEOUT_SECONDS", 180)))
     model_http_retries: int = field(default_factory=lambda: max(0, min(3, _env_int("MODEL_HTTP_RETRIES", 2))))
     deepseek_model: str = field(default_factory=lambda: os.getenv("DEEPSEEK_MODEL", "deepseek-chat"))
+    # 复杂章节允许更长的结构化 JSON，避免在 claims 中途被截断。
+    research_output_tokens: int = field(default_factory=lambda: max(2048, _env_int("RESEARCH_OUTPUT_TOKENS", 6000)))
+    research_long_output_tokens: int = field(default_factory=lambda: max(4096, min(8192, _env_int("RESEARCH_LONG_OUTPUT_TOKENS", 8192))))
     model_config_id: str = field(default_factory=lambda: os.getenv("MODEL_CONFIG_ID", "offline-demo"))
     data_dir: Path = field(default_factory=lambda: Path(os.getenv("DATA_DIR", str(PROJECT_ROOT / "data"))))
     fixtures_path: Path = field(default_factory=lambda: Path(os.getenv("FIXTURES_PATH", str(PROJECT_ROOT / "fixtures" / "demo_materials.json"))))

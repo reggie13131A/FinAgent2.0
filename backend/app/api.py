@@ -21,6 +21,7 @@ from pydantic import BaseModel, ConfigDict
 from .adapters.llm import llm_status
 from .adapters.materials import parse_material
 from .config import Settings, load_settings
+from .domain.admission import garbled_text
 from .domain.schemas import Snapshot
 from .graph import execute_run
 from .investment_view import compose
@@ -31,6 +32,7 @@ from .pipeline import Runtime
 from .portfolio import returns_matrix
 from .position import simulate_portfolio
 from .regime import CST, MarketRegimeService, RegimeError
+from .formal_render import to_formal_docx
 from .render import ExportCheckError, diff_snapshots, render_snapshot, to_docx
 from .risk import PortfolioError
 from .skill24 import run_formal_gate, skill24_status
@@ -186,6 +188,10 @@ def create_app(
 
     app = FastAPI(title="投研工作台 V2", version="2.0.0", lifespan=lifespan)
     app.state.runtime = runtime
+    # 版本快照是不可变的，验证卡、报告章节和证据索引共用同一份渲染结果。
+    # 按 case/version 缓存，避免切换标签时重复构造引用映射和数字白名单。
+    version_view_cache: dict[tuple[str, str], dict[str, Any]] = {}
+    version_view_cache_lock = threading.Lock()
     app.state.market_provider = market_provider
     app.state.market_regime = regime_service or MarketRegimeService(
         settings.market_snapshot_path, settings.market_baseline_snapshot
@@ -486,6 +492,10 @@ def create_app(
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         if deleted is None:
             raise HTTPException(status_code=404, detail="档案不存在")
+        with version_view_cache_lock:
+            for key in list(version_view_cache):
+                if key[0] == case_id:
+                    del version_view_cache[key]
         _purge_checkpoints(settings.checkpoint_path, deleted.pop("run_ids", []))
         try:
             import shutil
@@ -524,7 +534,16 @@ def create_app(
     @app.get("/api/cases/{case_id}/versions/{version_id}")
     def get_version(case_id: str, version_id: str) -> dict[str, Any]:
         snap = _snapshot_or_404(case_id, version_id)
-        view = render_snapshot(snap)
+        cache_key = (case_id, version_id)
+        with version_view_cache_lock:
+            cached = version_view_cache.get(cache_key)
+        if cached is None or cached["audit_status"] != snap.audit_status:
+            cached = render_snapshot(snap)
+            with version_view_cache_lock:
+                version_view_cache[cache_key] = cached
+                if len(version_view_cache) > 12:
+                    del version_view_cache[next(iter(version_view_cache))]
+        view = dict(cached, audit_details=snap.audit_details)
         parent_diff = None
         if snap.parent_version_id:
             parent = store.get_snapshot(case_id, snap.parent_version_id)
@@ -588,14 +607,14 @@ def create_app(
     def export_version(case_id: str, version_id: str, body: ExportRequest) -> Any:
         snap = _snapshot_or_404(case_id, version_id)
         if body.format != "docx":
-            raise HTTPException(status_code=422, detail=f"首版仅支持 docx 工作底稿，收到 format={body.format}")
+            raise HTTPException(status_code=422, detail=f"仅支持 docx 导出，收到 format={body.format}")
         if body.delivery == "formal":
             gate_dir = settings.data_dir / "exports" / case_id / f"{version_id}-gate"
             gate_docx = gate_dir / f"{case_id}-{version_id}-formal-check.docx"
             try:
-                to_docx(snap, gate_docx)
+                to_formal_docx(snap, gate_docx)
             except ExportCheckError as exc:
-                reason = f"工作底稿回读校验失败：{exc}"
+                reason = f"正式报告回读校验失败：{exc}"
                 details = [
                     {
                         "skill": "yanbao-writer",
@@ -650,8 +669,28 @@ def create_app(
                     "note": "正式交付需 Skill 2.4 门禁 BLOCKER 清零（含 B28 三表模型留痕）；工作底稿仍可导出",
                 },
             )
+        if body.delivery == "draft":
+            draft_dir = settings.data_dir / "exports" / case_id / f"{version_id}-draft"
+            draft_docx = draft_dir / f"{case_id}-{version_id}-broker-draft.docx"
+            try:
+                to_formal_docx(snap, draft_docx)
+            except ExportCheckError as exc:
+                return JSONResponse(
+                    status_code=409,
+                    content={
+                        "error": "券商格式底稿回读校验失败，拒绝导出残缺文件",
+                        "problems": str(exc).split("；"),
+                        "note": "DRAFT 底稿不执行正式交付门禁，但仍须通过正文、引用、图表和链接回读校验",
+                    },
+                )
+            return FileResponse(
+                path=str(draft_docx),
+                media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                filename=f"{case_id}-{version_id}-券商格式底稿-DRAFT.docx",
+                headers={"X-Export-Delivery": "draft", "X-Export-Version": version_id, "X-Draft-Status": "draft"},
+            )
         if body.delivery != "worksheet":
-            raise HTTPException(status_code=422, detail="delivery 只能是 worksheet 或 formal")
+            raise HTTPException(status_code=422, detail="delivery 只能是 worksheet、draft 或 formal")
         out_path = settings.data_dir / "exports" / case_id / f"{case_id}-{version_id}-worksheet.docx"
         try:
             to_docx(snap, out_path)
@@ -689,6 +728,8 @@ def create_app(
         tokens = {t for t in tokens if len(t) >= 2}
         scored: list[tuple[int, dict[str, Any]]] = []
         for cit in view["citations"]:
+            if garbled_text(cit["quote"]):
+                continue
             haystack = " ".join(filter(None, [cit["quote"], cit["source_title"], cit.get("metric") or "", cit.get("period") or ""]))
             score = sum(1 for t in tokens if t in haystack)
             if score > 0:

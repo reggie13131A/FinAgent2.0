@@ -17,8 +17,9 @@ export default function RootLayout({ children }) {
         <script dangerouslySetInnerHTML={{__html: `try { if(localStorage.getItem('fin-theme')==='light') document.documentElement.dataset.theme='light' } catch {}`}} />
       </head>
       <body>
-        <Nav />
-        <div className="dashboard-content"><main className="container">{children}</main></div>
+        <Nav>
+          <div className="dashboard-content"><main className="container">{children}</main></div>
+        </Nav>
       </body>
     </html>
   );

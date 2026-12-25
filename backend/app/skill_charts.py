@@ -335,4 +335,49 @@ def generate_charts(snapshot: Snapshot, out_dir: str | Path) -> list[dict[str, A
     charts = _charts_price_case(snapshot, out, mod)
     if not charts:
         charts = _charts_revenue_case(snapshot, out, mod)
+    return charts or _financial_charts(snapshot, out, mod)
+
+
+def _financial_charts(snapshot, out, mod):
+    from .report_data import financial_periods
+    periods = financial_periods(snapshot)
+    charts = []
+    fin = "三、财务与情景测算"
+
+    def add(key, chapter, kind, caption, variables, **kwargs):
+        path = out / f"fig_{key}.png"
+        if kind == "heatmap":
+            _render_heatmap(path, **kwargs)
+        else:
+            mod.render(kind, str(path), **kwargs)
+        charts.append(dict(key=key, chapter=chapter, kind=kind, caption=caption, path=str(path),
+                           source="合并财务报表及据此测算", evidence_ids=[v.source_evidence_id for v in variables]))
+
+    for key, label, chapter in [("total_assets", "总资产", fin), ("monetary_funds", "货币资金", "二、投资逻辑与驱动链"), ("total_assets_conclusion", "总资产", "五、核心结论")]:
+        series = {d: row["total_assets" if key == "total_assets_conclusion" else key] for d, row in periods.items() if ("total_assets" if key == "total_assets_conclusion" else key) in row}
+        if len(series) >= 2:
+            add(key, chapter, "bar", f"各报告期末{label}（柱状图，亿元）", series.values(),
+                x=list(series), values=[float(v.value)/1e8 for v in series.values()], ylabel="亿元")
+    for date, row in reversed(periods.items()):
+        if not date.endswith("12-31") or not {"operating_revenue", "operating_cost"} <= row.keys():
+            continue
+        base = [row["operating_revenue"], row["operating_cost"]]
+        rev, cost = [float(v.value)/1e8 for v in base]
+        if not rev > cost > 0:
+            continue
+        year = date[:4]
+        add("margin", "一、公司质地", "donut", f"{year}年营业收入分解（环形图，亿元）", base,
+            labels=["营业成本", "毛利"], values=[cost, rev-cost], center=f"毛利率\n{1-cost/rev:.1%}")
+        steps = [-.10, -.05, 0, .05, .10]
+        labels = [_pct(x) for x in steps]
+        add("stress", fin, "heatmap", f"{year}年基准毛利敏感性（热力图，亿元，假设情景）", base,
+            rows=labels, cols=labels, matrix=[[rev*(1+a)-cost*(1+b) for b in steps] for a in steps],
+            xlabel="营业成本变动", ylabel="营业收入变动", cbar_label="毛利（亿元）")
+        add("stress_line", fin, "sparkline", f"{year}年成本固定、收入从−10%至+10%每步5%时的毛利（迷你图，情景）",
+            base, values=[rev*(1+a)-cost for a in steps], width_cm=6., height_cm=1.1)
+        if {"ocf", "icf", "financing_cf"} <= row.keys():
+            flows = [row[k] for k in ("ocf", "icf", "financing_cf")]
+            add("flows", fin, "bar", f"{year}年三类现金流量净额（柱状图，亿元）", flows,
+                x=["经营", "投资", "筹资"], values=[float(v.value)/1e8 for v in flows], ylabel="亿元")
+        break
     return charts
