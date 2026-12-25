@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from .domain.metrics import model_value
 
+import os
 import re
 import subprocess
 import sys
@@ -412,20 +413,104 @@ def _inject_cached_values(path: Path, cached: dict[str, dict[str, float]]) -> No
     tmp.replace(path)
 
 
+_BASE_KEYS = ("operating_revenue", "operating_cost", "net_profit", "net_profit_attributable",
+              "total_assets", "total_liabilities", "total_equity", "monetary_funds", "ocf", "icf", "financing_cf")
+
+
+def annual_base(snapshot):
+    from .report_data import financial_periods
+    for period, row in reversed(financial_periods(snapshot).items()):
+        if period.endswith("12-31") and set(_BASE_KEYS) <= row.keys():
+            if (row["total_assets"].value != row["total_liabilities"].value + row["total_equity"].value
+                    or row["operating_revenue"].value <= 0):
+                return None
+            return int(period[:4]), row
+
+
+def _annual_workbook(base, path):
+    """历史合并报表与下一年静态留存情景。实际现金流与资金存量分别列示。"""
+    from openpyxl import Workbook
+    from openpyxl.styles import Font
+    year, row = base
+    wb = Workbook()
+    wb.remove(wb.active)
+    cache = {}
+    for name in ("Assumptions", "PL", "BS", "CF", "Checks"):
+        ws = wb.create_sheet(name)
+        cache[name] = {}
+        ws["A1"] = "单位为亿元。A 为历史，E 为静态假设，非盈利预测。"
+        ws.append([])
+        ws.append(["项目", "口径", "单位", f"{year}A", f"{year+1}E", "历史证据编号"])
+        ws.freeze_panes = "D4"
+        for col, width in zip("ABCDEF", [47, 20, 12, 19, 19, 43]):
+            ws.column_dimensions[col].width = width
+            ws[col+"3"].font = Font(bold=True, color="175384")
+
+    a = wb["Assumptions"]
+    vals = {}
+    for i, key in enumerate(_BASE_KEYS, 4):
+        v = row[key]
+        vals[i] = float(v.value / 100000000)
+        a.append([v.label or key, "合并", "亿元", vals[i], None, v.source_evidence_id])
+    a["A16"], a["E16"] = "情景收入增速", 0
+    a["A17"], a["E17"] = "情景归母分红率", 0
+    a["A19"] = "假设收入与成本、净利润同比例变化，已含利息影响，不独立预测利息。"
+    a["A20"] = "情景假设净利润全部收现、无投资与新增融资，仅支付设定分红，非货币资产与负债不变。"
+    a["A21"] = "历史现金流仅列三项净额。期末资金为资产负债表货币资金口径，并非现金等价物余额。"
+    a["A22"] = "未分配利润以相对基期的变动列示，基期零为差额起点，不代表账面余额。"
+    def put(sheet, index, label, actual, av, scenario, sv):
+        ws = wb[sheet]
+        ws[f"A{index}"] = label
+        for col, expr, val in [("D", actual, av), ("E", scenario, sv)]:
+            if expr is None:
+                continue
+            coord = f"{col}{index}"
+            ws[coord] = "=" + expr
+            ws[coord].number_format = "#,##0.0000"
+            cache[sheet][coord] = val
+
+    for i, label in enumerate(["营业收入", "营业成本", "净利润", "归母净利润"], 4):
+        put("PL", i, label, f"Assumptions!D{i}", vals[i], f"D{i}*(1+Assumptions!E16)", vals[i])
+    net, parent, cash = vals[6], vals[7], vals[11]
+    put("PL", 8, "毛利", "D4-D5", vals[4]-vals[5], "E4-E5", vals[4]-vals[5])
+    put("CF", 4, "经营活动现金流量净额", "Assumptions!D12", vals[12], "PL!E6", net)
+    put("CF", 5, "投资活动现金流量净额", "Assumptions!D13", vals[13], "0", 0)
+    put("CF", 6, "筹资活动现金流量净额", "Assumptions!D14", vals[14], "-E7", 0)
+    put("CF", 7, "分红（情景）", None, None, "MAX(0,PL!E7)*Assumptions!E17", 0)
+    put("CF", 8, "三项现金流合计（不含汇率）", "SUM(D4:D6)", sum(vals[i] for i in (12,13,14)), "SUM(E4:E6)", net)
+    put("CF", 9, "期初现金（货币资金口径）", None, None, "D10", cash)
+    put("CF", 10, "期末现金（货币资金口径）", "Assumptions!D11", cash, "E9+E8", cash+net)
+    put("BS", 4, "货币资金", "Assumptions!D11", cash, "CF!E10", cash+net)
+    put("BS", 5, "其他资产", "D6-D4", vals[8]-cash, "D5", vals[8]-cash)
+    put("BS", 6, "资产总计", "Assumptions!D8", vals[8], "E4+E5", vals[8]+net)
+    put("BS", 7, "负债合计", "Assumptions!D9", vals[9], "D7", vals[9])
+    put("BS", 8, "未分配利润相对基期变动", "0", 0, "D8+PL!E7-CF!E7", parent)
+    put("BS", 9, "所有者权益合计", "Assumptions!D10", vals[10], "D9+E8-D8+PL!E6-PL!E7", vals[10]+net)
+    put("Checks", 4, "资产平衡差额", "BS!D6-BS!D7-BS!D9", 0, "BS!E6-BS!E7-BS!E9", 0)
+    put("Checks", 5, "资金差额", "BS!D4-CF!D10", 0, "BS!E4-CF!E10", 0)
+    put("Checks", 6, "归母留存差额", None, None, "BS!E8-BS!D8-PL!E7+CF!E7", 0)
+    wb.save(path)
+    _inject_cached_values(path, cache)
+
+
 def build_and_verify_model(snapshot: Snapshot, out_dir: str | Path) -> dict[str, Any]:
     """构建三表模型并调用 skill verify；成功返回可写入 registry 的 model 块。"""
     inputs = extract_inputs(snapshot)
-    if inputs is None:
+    base = annual_base(snapshot) if inputs is None else None
+    if inputs is None and base is None:
         return {
             "status": "skipped",
-            "reason": "缺少构建三表模型所需的基础变量（销量/平均售价/单位变动成本/固定成本），不伪造模型",
+            "reason": "缺少构建三表模型所需的基础变量（需平衡的年度合并三表或完整量价成本变量），不伪造模型",
         }
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     stem = f"{snapshot.subject.market}_{snapshot.subject.ticker}_{snapshot.case_id}_{snapshot.version_id}_三表模型"
     wb_path = out / f"{stem}.xlsx"
     block_path = out / f"{stem}_model_block.yaml"
-    _build_workbook(snapshot, inputs, wb_path)
+    if base:
+        _annual_workbook(base, wb_path)
+    else:
+        _build_workbook(snapshot, inputs, wb_path)
 
     script = skill24_root() / "scripts" / "shortcut_model.py"
     if not script.exists():
@@ -445,6 +530,7 @@ def build_and_verify_model(snapshot: Snapshot, out_dir: str | Path) -> dict[str,
             cmd,
             cwd=str(script.parent),
             capture_output=True,
+            env={**os.environ, "PYTHONIOENCODING": "utf-8"},
             text=True,
             encoding="utf-8",
             errors="replace",

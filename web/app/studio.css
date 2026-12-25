@@ -39,7 +39,11 @@ option {background:var(--panel);color:var(--ink)}
   background:var(--header);backdrop-filter:blur(18px);border-bottom:1px solid var(--line);
   justify-content:space-between;font-size:18px;
 }
-.wordmark {font-size:19px;font-weight:800;letter-spacing:-.7px}
+.wordmark {display:flex;align-items:center;min-width:220px}
+.brand-mark {display:block;width:218px;height:auto;max-height:28px;object-fit:contain;object-position:left center}
+.brand-mark-light {display:none}
+:root[data-theme="light"] .brand-mark-dark {display:none}
+:root[data-theme="light"] .brand-mark-light {display:block}
 .studio-nav nav {position:absolute;left:50%;transform:translateX(-50%);width:min(920px,64vw);display:grid;grid-template-columns:repeat(4,minmax(0,1fr));white-space:nowrap}
 .studio-nav nav > button {width:100%;text-align:center}
 .studio-nav button,.rail button,.settings button,.desk-actions button {
@@ -111,7 +115,9 @@ option {background:var(--panel);color:var(--ink)}
   .heading h1 {font-size:28px}
   .settings {margin-top:18px}
   .studio-nav nav {gap:0}
-  .studio-nav,.wordmark {font-size:14px}
+  .studio-nav {font-size:14px}
+  .wordmark {min-width:150px}
+  .brand-mark {width:150px;max-height:22px}
 }
 @media(max-width:530px) {
   .studio-nav nav {position:static;transform:none;width:auto;gap:18px;font-size:13px}
@@ -227,10 +233,21 @@ body:not(:has(.home-dashboard)) .dashboard-content > .container { height: auto; 
 .dashboard-content > .container { padding-top: 57px; padding-bottom: 57px; box-sizing: border-box; }
 .home-dashboard { height: auto; min-height: 100%; overflow: visible; }
 .home-dashboard > .grid-2 { flex: none; min-height: 0; overflow: visible; }
-.home-dashboard .archive-panel,
+.home-dashboard .archive-panel { max-height: 599px; }
 .home-dashboard .materials-panel { max-height: 460px; }
-.home-dashboard .archive-scroll { max-height: 400px; }
+.home-dashboard .archive-scroll { max-height: 539px; }
 .home-dashboard .materials-panel .data tbody { max-height: 360px; overflow: auto; }
+.archives-page .page-head { margin-bottom: 18px; }
+.archives-list { display: grid; gap: 12px; }
+.archives-card { margin: 0; }
+.archives-card-main { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.archives-card-main h2 { margin: 0 0 4px; }
+.archives-version-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; border-top: 1px solid var(--line); margin-top: 14px; padding-top: 12px; }
+.archives-read-link { color: var(--accent-2); font-weight: 600; margin-left: auto; }
+@media(max-width:680px) {
+  .archives-card-main { align-items: flex-start; flex-direction: column; }
+  .archives-read-link { margin-left: 0; }
+}
 .dashboard-side { height: calc(100dvh - 57px); overflow: hidden; }
 @media (max-width:1100px) {
   html, body { overflow: auto; }

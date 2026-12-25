@@ -123,9 +123,89 @@ def test_parse_batch_handles_code_fence_and_malformed():
     parsed = DeepSeekResearcher._parse_batch(fenced, "T-FACTS")
     assert parsed is not None and parsed.task_id == "T-FACTS"
     assert DeepSeekResearcher._parse_batch("完全不是 JSON", "T-FACTS") is None
+    parsed, reason = DeepSeekResearcher._parse_batch_detailed('{"task_id":', "T-FACTS")
+    assert parsed is None and reason and reason == "json_object_missing_or_truncated"
     # 必填字段缺失仍视为结构化输出失败
     assert DeepSeekResearcher._parse_batch('{"task_id": "T-FACTS", "claims": [{"claim_type": "disclosed_fact"}]}', "T-FACTS") is None
     assert DeepSeekResearcher._parse_batch('{"task_id": "T-FACTS", "gaps": [{"kind": "identity"}]}', "T-FACTS") is None
+
+
+def test_partial_json_recovery_keeps_only_complete_items():
+    raw = '{"task_id":"T-FACTS","claims":[' + json.dumps(VALID_BATCH["claims"][0], ensure_ascii=False) + ',{"text":"unfinished'
+    batch = DeepSeekResearcher._recover_truncated_batch(raw, "T-FACTS")
+    assert batch is not None
+    assert len(batch.claims) == 1
+    assert batch.claims[0].text == "公司销量 100 万件"
+
+
+def test_task_output_contracts_reduce_redundant_arrays():
+    assert "claims、candidate_variables、counter_evidence 必须为空" in DeepSeekResearcher._coverage_contract("T-THESIS")
+    assert "最多 8 条关键 claims" in DeepSeekResearcher._coverage_contract("T-FINANCIALS")
+
+
+def test_task_bounds_preserve_priority_results_and_report_overflow():
+    batch = DeepSeekResearcher._parse_batch(json.dumps({
+        "task_id": "T-THESIS",
+        "claims": [{"text": "重复事实", "support_evidence_ids": ["E1"]}],
+        "hypotheses": [{"statement": f"假设{i}", "support_evidence_ids": ["E1"]} for i in range(8)],
+    }, ensure_ascii=False), "T-THESIS")
+    bounded = DeepSeekResearcher._bound_batch("T-THESIS", batch)
+    assert bounded.claims == []
+    assert len(bounded.hypotheses) == 6
+    assert any("超出本任务" in gap.description for gap in bounded.gaps)
+
+
+def test_direct_acceptance_is_task_specific_and_preserves_valid_evidence_gaps():
+    gap_only = DeepSeekResearcher._parse_batch(json.dumps({
+        "task_id": "T-FINANCIALS",
+        "gaps": [{"kind": "evidence_missing", "description": "缺少同口径数据"}],
+    }, ensure_ascii=False), "T-FINANCIALS")
+    assert gap_only is not None
+    assert DeepSeekResearcher._direct_batch_issue("T-FINANCIALS", gap_only, {"E1"}) is None
+
+    wrong_task_content = DeepSeekResearcher._parse_batch(json.dumps({
+        "task_id": "T-THESIS",
+        "claims": [{"text": "多余事实", "support_evidence_ids": ["E1"]}],
+    }, ensure_ascii=False), "T-THESIS")
+    assert wrong_task_content is not None
+    bounded = DeepSeekResearcher._bound_batch("T-THESIS", wrong_task_content)
+    assert bounded.claims == []
+    assert DeepSeekResearcher._direct_batch_issue("T-THESIS", bounded, {"E1"}) == "missing_task_output_after_bound"
+
+    unknown_counter = DeepSeekResearcher._parse_batch(json.dumps({
+        "task_id": "T-RISK",
+        "counter_evidence": [{"query": "反证检索", "result": "找到一项", "evidence_ids": ["E404"]}],
+    }, ensure_ascii=False), "T-RISK")
+    assert unknown_counter is not None
+    assert DeepSeekResearcher._direct_batch_issue("T-RISK", unknown_counter, {"E1"}) == "unsupported_evidence_ids:E404"
+
+
+def test_run_recovers_verified_items_when_provider_hits_output_ceiling(tmp_path):
+    settings, store, brief, toolbox = _setup(tmp_path)
+    brief.mode = "coverage"
+    researcher = DeepSeekResearcher(settings, store, "RUN-1", "BUD-1", toolbox)
+    complete = json.dumps(VALID_BATCH["claims"][0], ensure_ascii=False)
+    raw = '{"task_id":"T-FACTS","claims":[' + complete + ',{"text":"unfinished'
+    response = AIMessage(
+        content=raw,
+        response_metadata={"finish_reason": "length"},
+        usage_metadata={"input_tokens": 500, "output_tokens": 8192, "total_tokens": 8692},
+    )
+
+    class BoundModel:
+        def invoke(self, messages):
+            return response
+
+    with (
+        patch.object(toolbox, "coverage_packet", return_value=("verified packet", {"E1"})),
+        patch.object(type(researcher.model), "bind", return_value=BoundModel()),
+    ):
+        outcome = researcher.run([TASKS["T-FACTS"]], toolbox)
+
+    assert len(outcome.batches[0].claims) == 1
+    assert outcome.batches[0].gaps[0].kind == "service_limited"
+    assert any(d.get("warning") == "partial_output_recovered" for d in outcome.diagnostics)
+    assert store.get_scratch("RUN-1", "task_result:T-FACTS")["status"] == "succeeded"
 
 
 def test_parse_batch_normalizes_model_draft_forms():
@@ -186,3 +266,30 @@ def test_researcher_factory_and_service_limit(tmp_path):
     # DEMO 演示公司始终走确定性离线演示研究员，即使配置了真实模型密钥
     researcher, reason = create_researcher(with_key, demo_brief)
     assert isinstance(researcher, DemoResearcher) and reason is None
+
+
+def test_coverage_rejects_empty_wrong_task_and_unknown_evidence(tmp_path):
+    settings, store, brief, toolbox = _setup(tmp_path)
+    brief.mode = "coverage"
+    researcher = DeepSeekResearcher(settings, store, "RUN-1", "BUD-1", toolbox)
+    assert researcher._parse_batch('{"task_id":"T-FACTS","result":"ok"}', "T-FACTS") is None
+    assert researcher._parse_batch(json.dumps(VALID_BATCH), "T-RISK") is None
+    replies = [AIMessage(content="{}"), AIMessage(content=json.dumps(VALID_BATCH))]
+    with patch.object(type(researcher.model), "invoke", side_effect=replies) as invoke:
+        result = researcher.run([TASKS["T-FACTS"]], toolbox)
+    assert invoke.call_count == 2
+    assert invoke.call_args.args[0][0].type == "system"
+    assert result.diagnostics[0]["error"] == "structured_output_failed"
+    assert store.get_scratch("RUN-1", "task_result:T-FACTS")["status"] == "failed"
+
+
+def test_coverage_repair_uses_original_evidence(tmp_path):
+    settings, store, brief, toolbox = _setup(tmp_path)
+    brief.mode = "coverage"
+    researcher = DeepSeekResearcher(settings, store, "RUN-1", "BUD-1", toolbox)
+    replies = [AIMessage(content="{}"), AIMessage(content=json.dumps(VALID_BATCH))]
+    with patch.object(toolbox, "coverage_packet", return_value=("销量 100 万件", {"E1"})), \
+            patch.object(type(researcher.model), "invoke", side_effect=replies):
+        result = researcher.run([TASKS["T-FACTS"]], toolbox)
+    assert result.model_calls == 2 and not result.diagnostics
+    assert store.get_scratch("RUN-1", "task_result:T-FACTS")["status"] == "succeeded"

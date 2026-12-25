@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1554" height="170" viewBox="0 0 1554 170" fill="white" role="img" aria-label="FINDELTA">
+  <title>FINDELTA</title>
+  <g id="symbol" transform="translate(6 7) scale(1.34)">
+    <path d="M2 0H156L149 7H2Z M171 0L176 5 126 51 121 46Z M14 15H24L87.5 76 102 63 107 68 92 82H83Z"/>
+    <path transform="rotate(180 88 58)" d="M2 0H156L149 7H2Z M171 0L176 5 126 51 121 46Z M14 15H24L87.5 76 102 63 107 68 92 82H83Z"/>
+  </g>
+  <g id="wordmark" transform="translate(292 19)">
+    <path d="M0 17H135V32.5H0Z M0 59.5H135V75H17V123H0Z"/>
+    <path d="M186 17H203V123H186Z"/>
+    <path d="M252 123V17H272L385 105V17H401.5V123H382L268.5 34V123Z"/>
+    <path d="M436 123L524 0H526L615.5 123H483.5L494.5 107.5H584.5L525 25.5 456.5 123Z"/>
+    <path d="M651.5 17H780.5V32.5H651.5Z M651.5 61H780.5V76.5H651.5Z M651.5 107.5H780.5V123H651.5Z"/>
+    <path d="M824.5 17H841V107.5H943.5V123H824.5Z"/>
+    <path d="M937.5 16.5H1085V32H1019V123H1002.5V32H937.5Z"/>
+    <path d="M1088 123L1166 15.5H1179L1256.5 123H1236.5L1172.5 33 1108 123Z"/>
+  </g>
+</svg>

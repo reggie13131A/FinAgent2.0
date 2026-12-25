@@ -7,6 +7,9 @@ import { api, uploadMaterial } from "../../../lib/api";
 import Progress from "../../../components/progress";
 
 const DRAFT_KEY = "finagent-coverage-draft";
+function todayCutoff() {
+  return new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Shanghai" }).format(new Date()) + "T23:59";
+}
 const RUN_STAGE = {
   queued: "排队中",
   starting: "准备中",
@@ -55,7 +58,8 @@ export default function CoveragePage() {
   const [subjectMode, setSubjectMode] = useState("CN");
   const [ticker, setTicker] = useState("");
   const [name, setName] = useState("");
-  const [asOf, setAsOf] = useState("2026-12-18T15:00");
+  const [asOf, setAsOf] = useState(todayCutoff);
+  const [customTime, setCustomTime] = useState(false);
   const [question, setQuestion] = useState("");
   const [chapters, setChapters] = useState(CHAPTERS.slice(0,3).map((c) => c.id));
   const [collectOnly, setCollectOnly] = useState(false);
@@ -83,7 +87,10 @@ export default function CoveragePage() {
           if (d.subjectMode === "CN" || d.subjectMode === "DEMO") setSubjectMode(d.subjectMode);
           if (typeof d.ticker === "string") setTicker(d.ticker);
           if (typeof d.name === "string") setName(d.name);
-          if (typeof d.asOf === "string" && d.asOf) setAsOf(d.asOf);
+          if (d.asOf && (d.customTime ?? (d.asOf !== "2026-12-18T15:00"))) {
+            setAsOf(d.asOf);
+            setCustomTime(true);
+          }
           if (typeof d.question === "string") setQuestion(d.question);
           if (Array.isArray(d.chapters)) {
             setChapters(d.chapters.filter((id) => CHAPTERS.some((c) => c.id === id)));
@@ -109,12 +116,12 @@ export default function CoveragePage() {
     try {
       window.sessionStorage.setItem(
         DRAFT_KEY,
-        JSON.stringify({ step, subjectMode, ticker, name, asOf, question, chapters, collectOnly, uploads, analysisType })
+        JSON.stringify({ step, subjectMode, ticker, name, asOf, customTime, question, chapters, collectOnly, uploads, analysisType })
       );
     } catch {
       /* 存储不可用时忽略 */
     }
-  }, [step, subjectMode, ticker, name, asOf, question, chapters, collectOnly, uploads, analysisType]);
+  }, [step, subjectMode, ticker, name, asOf, customTime, question, chapters, collectOnly, uploads, analysisType]);
 
   // 追踪近况需要已有基准研报：切到追踪近况时读取可选档案
   useEffect(() => {
@@ -173,12 +180,15 @@ export default function CoveragePage() {
       try {
         const r = await uploadMaterial(f);
         results.push(r);
-        if (r.status === "parsed") setUploads((prev) => [...prev, r]);
+        if (r.status === "parsed") {
+          const receivedAt = Date.now();
+          setUploads((prev) => [...prev, { ...r, receivedAt }]);
+        }
       } catch (err) {
         results.push({ filename: f.name, status: "rejected", reason: err.message });
       }
     }
-    setUploadMsg(results.map((r) => `${r.filename}：${r.status === "parsed" ? "已解析" : `未通过（${r.reason}）`}`).join("；"));
+    setUploadMsg(results.filter(r => r.status !== "parsed").map(r => `${r.filename}：未通过（${r.reason}）`).join("；"));
     setUploading(false);
     e.target.value = "";
   }
@@ -363,7 +373,7 @@ export default function CoveragePage() {
                 </div>
                 <label className="field">
                   研究截止时刻
-                  <input type="datetime-local" value={asOf} onChange={(e) => setAsOf(e.target.value)} required />
+                  <input type="datetime-local" value={asOf} onChange={(e) => { setCustomTime(true); setAsOf(e.target.value); }} required />
                 </label>
                 <label className="field">
                   研究关注点（可选）
@@ -419,8 +429,11 @@ export default function CoveragePage() {
                 <div className="block-title">补充材料（可选）</div>
                 <p className="muted small">缺失的公告或卖方研报原文可在此补传 · TXT / MD / CSV / JSON / PDF，每份不超过 10 MB</p>
                 <input aria-label="上传材料" disabled={locked} type="file" multiple onChange={handleUpload} accept=".txt,.md,.csv,.json,.pdf"/>
-                <p role="status">{uploadMsg}</p>
-                {uploads.map(u=><div key={u.material_id}>{u.filename} · {u.parsed_rows} 行
+                {uploadMsg && <p role="status">{uploadMsg}</p>}
+                {uploads.some(u => u.receivedAt > Date.parse(asOf.slice(0, 16) + ":00+08:00")) && (
+                  <p className="alert warn" role="alert">研究截止时间早于文件上传完成时间。系统按上传时间筛选补充材料，晚于截止时间的文件会被排除。如需使用，请点“上一步”调整研究截止时间，已上传文件会保留。</p>
+                )}
+                {uploads.map(u=><div className="row" key={u.material_id}>{u.filename} · {u.parsed_rows > 0 ? `已解析 ${u.parsed_rows} 行` : "已解析"}
                   <button className="btn ghost" onClick={()=>setUploads(old=>old.filter(i=>i!==u))}>移除</button>
                 </div>)}
               </div>
