@@ -314,7 +314,9 @@ def _warn_lines(warnings: list[dict[str, Any]]) -> list[str]:
 
 def run_formal_gate(snapshot: Snapshot, docx_path: str | Path, out_dir: str | Path) -> dict[str, Any]:
     """对 docx 执行 Skill 2.4 门禁，返回可持久化的门禁结果（status / reasons / details）。"""
-    out = Path(out_dir)
+    # 子进程 cwd 在 scripts 目录，相对路径会解析错位；统一转绝对路径避免「文件不存在」。
+    docx_path = Path(docx_path).resolve()
+    out = Path(out_dir).resolve()
     out.mkdir(parents=True, exist_ok=True)
     checked_at = _now()
     base: dict[str, Any] = {

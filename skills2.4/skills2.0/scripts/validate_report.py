@@ -529,7 +529,7 @@ def check_structure(doc):
     # 可比公司表
     has_peer = any("可比" in norm(" ".join(c.text for r in t.rows for c in r.cells)) for t in doc.tables)
     if not has_peer:
-        add("BLOCKER", "B13", "未找到『可比公司估值对比表』（≥3 家，含 PE/PS/毛利率）")
+        add("BLOCKER", "B13", "未找到『可比公司估值对比表』（≤3 家，含 PE/PS/毛利率）")
 
     # 结论章自我掏空
     for i, t in para_texts(doc):
