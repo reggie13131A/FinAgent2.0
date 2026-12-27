@@ -90,10 +90,10 @@ shortcut login        # 需用户在本机浏览器完成 Shortcut 账号登录�
 
 | 变量 | 默认 | 说明 |
 | --- | --- | --- |
-| `LLM_PROVIDER` | `none` | `deepseek` 且存在密钥时真实公司使用模型；DEMO 演示公司始终走离线演示研究员 |
-| `DEEPSEEK_API_KEY` | 空 | 只在服务端读取，不会返回给前端 |
-| `DEEPSEEK_MODEL` | `deepseek-flash` | 模型名（实测可用：`deepseek-flash`、`deepseek-v4-pro`） |
-| `MODEL_CONFIG_ID` | `deepseek-flash` | 写入真实公司快照，便于追溯模型配置（DEMO 快照固定为 `offline-demo`） |
+| `LLM_PROVIDER` | `deepseek` | `deepseek` 且存在密钥时真实公司使用模型；`none` 关闭真实模型（显示服务限制）；DEMO 演示公司始终走离线演示研究员 |
+| `DEEPSEEK_API_KEY` | 空 | 填入你自己的 DeepSeek 密钥；只在服务端读取，不会返回给前端 |
+| `DEEPSEEK_MODEL` | `deepseek-v4-pro` | 模型名（实测可用：`deepseek-flash`、`deepseek-v4-pro`） |
+| `MODEL_CONFIG_ID` | `deepseek-v4-pro` | 写入真实公司快照，便于追溯模型配置（DEMO 快照固定为 `offline-demo`） |
 | `DATA_DIR` | 项目根 `data/` | SQLite、检查点、上传材料与导出物所在目录 |
 | `DATA_CACHE_TTL_HOURS` | `12` | 财务三表与公告题录的 SQLite 缓存时长；同一 run 内相同工具参数直接复用结果 |
 | `BOCHA_API_KEY` | 空 | 博查网页检索密钥（只读线索，不作为事实证据引用）；未配置时研究员只用已准入材料；`/api/health` 的 `search` 字段反映状态 |
@@ -155,7 +155,7 @@ npm run dev        # 开发模式 http://localhost:3000
 # 或生产构建：npm run build && npm run start
 ```
 
-打开 <http://localhost:3000>。DEMO 演示公司（甲公司 / 乙公司）始终使用确定性离线演示研究员，不调用模型、结果可复现；真实公司在 `.env` 配置 `LLM_PROVIDER=deepseek` 与 `DEEPSEEK_API_KEY` 后使用 DeepSeek 模型（本工作区已配置 `deepseek-flash`，`.env` 不入库）；未配置密钥时真实公司会明确显示服务限制，不会伪装产出。
+打开 <http://localhost:3000>。DEMO 演示公司（甲公司 / 乙公司）始终使用确定性离线演示研究员，不调用模型、结果可复现；真实公司在 `.env` 配置 `DEEPSEEK_API_KEY` 后使用 DeepSeek 模型（`deepseek-v4-pro`）；未配置密钥时真实公司会明确显示服务限制，不会伪装产出。
 
 ### 样本快速体验
 

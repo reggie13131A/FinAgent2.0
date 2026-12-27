@@ -16,7 +16,7 @@ from typing import Any, Callable
 
 from .config import Settings
 from .domain import finance
-from .domain.metrics import baseline, dictionary, incompatible_inputs
+from .domain.metrics import baseline, dictionary, incompatible_inputs, period_key
 from .domain.admission import AdmissionContext, admit_evidence, resolve_variables, verify_claims
 from .domain.finance import CalcMissing, display, display_percent
 from .domain.review import (
@@ -972,6 +972,110 @@ def _make_calc(
     )
 
 
+def _finance_calc(
+    calc_id: str,
+    formula: str,
+    label: str,
+    input_keys: list[str],
+    fn: Callable[[dict[str, Decimal]], Decimal],
+    var_map: dict[str, Variable],
+    unit: str = "比例",
+    scenario: bool = False,
+) -> Calculation:
+    """通用财务比率计算：分子分母允许 flow/point_in_time 混合（如 ROE），按 period_key 对齐，分母为 0 时置 missing。"""
+    inputs: list[CalcInput] = []
+    missing: list[str] = []
+    for key in input_keys:
+        var = var_map.get(key)
+        if var is None:
+            missing.append(key)
+        else:
+            inputs.append(_var_input(var))
+    if missing:
+        return Calculation(
+            calc_id=calc_id, formula=formula, label=label, inputs=inputs, output=None, unit=unit,
+            missing_reason=f"缺少输入：{'、'.join(missing)}", scenario=scenario, display="percent",
+        )
+    if len({period_key(var_map[k].period) for k in input_keys}) > 1:
+        return Calculation(
+            calc_id=calc_id, formula=formula, label=label, inputs=inputs, output=None, unit=unit,
+            missing_reason="分子分母期间不一致", scenario=scenario, display="percent",
+        )
+    values = {k: var_map[k].value for k in input_keys}
+    try:
+        output = fn(values)
+    except (CalcMissing, ZeroDivisionError):
+        return Calculation(
+            calc_id=calc_id, formula=formula, label=label, inputs=inputs, output=None, unit=unit,
+            missing_reason="分母为零或输入不足", scenario=scenario, display="percent",
+        )
+    if output is None:
+        return Calculation(
+            calc_id=calc_id, formula=formula, label=label, inputs=inputs, output=None, unit=unit,
+            missing_reason="无法计算", scenario=scenario, display="percent",
+        )
+    return Calculation(
+        calc_id=calc_id, formula=formula, label=label, inputs=inputs, output=output, unit=unit,
+        scenario=scenario, display="percent",
+    )
+
+
+def _valuation_decision(calc_meta: dict[str, Any], calcs: dict[str, Calculation]) -> str:
+    """按公司特征画像命中估值主方法（对齐 skills2.4/2.5 ch3 估值决策表）。
+
+    可复算特征：盈利状态（归母净利率/ROE）、资产结构（资产负债率）。
+    分部结构、周期性、商业模式需细分数据，当前按财务指标驱动决策树降级执行，
+    关键禁用规则（亏损禁 PE、高杠杆慎 PB）与决策表保持一致。
+    """
+    if calc_meta.get("has_profit_model") or calc_meta.get("has_revenue_only"):
+        return "估值：历史财报和敏感性情景不能单独确定目标价，尚未完成完整 DCF 估值。"
+    if not calc_meta.get("has_financial_metrics"):
+        return "估值：缺少可比财务指标，暂不给出估值结论。"
+
+    debt = calcs.get("CALC-DEBT-RATIO")
+    roe = calcs.get("CALC-ROE")
+    net_margin = calcs.get("CALC-NET-MARGIN")
+    debt_val = debt.output if debt else None
+    roe_val = roe.output if roe else None
+    nm_val = net_margin.output if net_margin else None
+
+    loss_making = (roe_val is not None and roe_val < 0) or (nm_val is not None and nm_val < 0)
+    heavy_leverage = debt_val is not None and debt_val >= Decimal("0.8")
+
+    profile: list[str] = []
+    method: str
+    forbidden: list[str] = []
+    why_not: list[str] = []
+
+    if loss_making:
+        profile.append("亏损/扣非为负")
+        forbidden.append("PE（盈利为负，分母失真）")
+        if heavy_leverage:
+            profile.append("高杠杆/重资产")
+            method = "EV-Sales / PS 为主，EV/EBITDA 作资产端参考，辅以盈利恢复情景"
+            why_not.append("PB 需结合净资产质量与减值风险审慎，不宜单独作为主锚")
+        else:
+            method = "PS / EV-Sales 为主，辅以盈利恢复情景"
+        why_not.append("不用 PE：当前亏损，市盈率无意义")
+    else:
+        profile.append("盈利/微利")
+        if heavy_leverage:
+            profile.append("高杠杆/重资产")
+            method = "PB / EV-EBITDA 为主"
+            why_not.append("高杠杆下 PE 波动放大，不作为唯一主锚")
+        else:
+            method = "PE / PB 为主"
+            why_not.append("未提供分部数据，暂按单一业务口径，无需 SOTP")
+
+    return (
+        f"公司特征画像：{'、'.join(profile)}。"
+        f"估值主方法：{method}。"
+        "禁用/慎用：" + ("；".join(forbidden) if forbidden else "无") + "。"
+        "为何不用其他方法：" + ("；".join(why_not) if why_not else "无") + "。"
+        "目标价需完整盈利预测与可比倍数，当前仅给出方法选择与禁用规则，不输出目标价。"
+    )
+
+
 def _build_calculations(
     var_map: dict[str, Variable],
     brief: Brief,
@@ -1152,17 +1256,46 @@ def _build_calculations(
                 var_map, unit="比例", scenario=True, display_kind="percent",
             )
 
+    # 通用财务指标：非量本利场景（航空、金融、重资产等）从已登记三表变量直接计算比率。
+    if not any(has(k) for k in profit_keys) and not all(has(k) for k in revenue_keys):
+        if has("operating_revenue_cny") and has("operating_cost_cny"):
+            calcs["CALC-GROSS-MARGIN"] = _finance_calc(
+                "CALC-GROSS-MARGIN", "gross_margin = (revenue − cost) ÷ revenue", "综合毛利率",
+                ["operating_revenue_cny", "operating_cost_cny"],
+                lambda v: (v["operating_revenue_cny"] - v["operating_cost_cny"]) / v["operating_revenue_cny"], var_map,
+            )
+        if has("net_profit_attributable_cny") and has("operating_revenue_cny"):
+            calcs["CALC-NET-MARGIN"] = _finance_calc(
+                "CALC-NET-MARGIN", "net_margin = net_profit_attributable ÷ revenue", "归母净利率",
+                ["net_profit_attributable_cny", "operating_revenue_cny"],
+                lambda v: v["net_profit_attributable_cny"] / v["operating_revenue_cny"], var_map,
+            )
+        if has("total_liabilities_cny") and has("total_assets_cny"):
+            calcs["CALC-DEBT-RATIO"] = _finance_calc(
+                "CALC-DEBT-RATIO", "debt_ratio = total_liabilities ÷ total_assets", "资产负债率",
+                ["total_liabilities_cny", "total_assets_cny"],
+                lambda v: v["total_liabilities_cny"] / v["total_assets_cny"], var_map,
+            )
+        if has("net_profit_attributable_cny") and has("equity_attributable_cny"):
+            calcs["CALC-ROE"] = _finance_calc(
+                "CALC-ROE", "roe = net_profit_attributable ÷ equity_attributable", "净资产收益率（期末口径近似）",
+                ["net_profit_attributable_cny", "equity_attributable_cny"],
+                lambda v: v["net_profit_attributable_cny"] / v["equity_attributable_cny"], var_map,
+            )
+
     order = [
         "CALC-TARGET", "CALC-BASE-REV", "CALC-BASE-PROFIT", "CALC-SCN-PRICE", "CALC-SCN-REV", "CALC-SCN-PROFIT",
         "CALC-TARGET-GAP", "CALC-GAP-TO-TARGET", "CALC-DELTA-VS-BASE", "CALC-DELTA-VS-PARENT",
         "CALC-THRESHOLD-PRICE", "CALC-THRESHOLD-CHG",
         "CALC-SEG-WEIGHT", "CALC-SENS-DELTA", "CALC-SENS-SEG-REV", "CALC-SENS-REV", "CALC-SENS-GROWTH",
+        "CALC-GROSS-MARGIN", "CALC-NET-MARGIN", "CALC-DEBT-RATIO", "CALC-ROE",
     ]
     ordered = [calcs[k] for k in order if k in calcs]
     meta = {
         "meets_target": meets_target,
         "has_profit_model": all(has(k) for k in profit_keys),
         "has_revenue_only": all(has(k) for k in revenue_keys),
+        "has_financial_metrics": any(k in calcs for k in ("CALC-GROSS-MARGIN", "CALC-NET-MARGIN", "CALC-DEBT-RATIO", "CALC-ROE")),
         "has_price_change": has_price_change,
         "has_target": has_target,
         "threshold_meets": None,
@@ -2191,7 +2324,7 @@ def _build_chapter_block(
             reason = "证据不足，尚未找到可定位的公司业务披露"
             return Block(block_id=bid, kind="chapter", title=title, chapter=chapter, text_template=f"暂不能判断：{reason}。", meta={"available": False, "reason": "evidence_missing"})
         parts = [f"{e.quote} {{e:{e.evidence_id}}}" for e in biz_ev]
-        parts.extend(("推断：" if c.claim_type == "inferred" else "") + _claim_text(c) for c in biz_claims)
+        parts.extend(_claim_text(c) for c in biz_claims)
         text = ("以下业务信息复用自其他章节已核验的事实。" if reused else "公司与业务：") + "\n\n".join(parts)
         if all(k in var_map for k in ("total_revenue_cny", "cloth_revenue_cny")):
             text += " 收入结构：全年营业收入 {v:total_revenue_cny}，电子布业务收入 {v:cloth_revenue_cny}（权重 {pctc:CALC-SEG-WEIGHT}）。"
@@ -2216,6 +2349,16 @@ def _build_chapter_block(
     if chapter == "financials":
         fin_claims = _task_claims("T-FINANCIALS", limit=5)
         parts = []
+        if calc_meta.get("has_financial_metrics"):
+            parts.append("财务指标（截至最新报告期，经三表复算）：")
+            if calc_out(calcs, "CALC-GROSS-MARGIN") is not None:
+                parts.append("综合毛利率 {pctc:CALC-GROSS-MARGIN}")
+            if calc_out(calcs, "CALC-NET-MARGIN") is not None:
+                parts.append("归母净利率 {pctc:CALC-NET-MARGIN}")
+            if calc_out(calcs, "CALC-DEBT-RATIO") is not None:
+                parts.append("资产负债率 {pctc:CALC-DEBT-RATIO}")
+            if calc_out(calcs, "CALC-ROE") is not None:
+                parts.append("净资产收益率 {pctc:CALC-ROE}")
         if calc_meta.get("has_profit_model"):
             parts.append(
                 "基期营业收入 {c:CALC-BASE-REV}，基期简化经营利润 {wanc:CALC-BASE-PROFIT}。"
@@ -2244,7 +2387,7 @@ def _build_chapter_block(
                 parts.append("暂不能判断：缺少可用的基期财务数据。")
         if fin_claims:
             parts.append("；".join(_claim_text(c) for c in fin_claims) + "。")
-        parts.append("估值：历史财报和敏感性情景不能单独确定目标价，尚未完成完整 DCF 估值。")
+        parts.append(_valuation_decision(calc_meta, calcs))
         return Block(block_id=bid, kind="chapter", title=title, chapter=chapter, text_template=" ".join(parts), meta={"available": True})
     if chapter == "risks":
         risk_claims = _task_claims("T-RISK", limit=6)

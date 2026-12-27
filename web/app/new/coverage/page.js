@@ -392,7 +392,7 @@ export default function CoveragePage() {
               )}
         </>}
         {step===3 && <>
-          <p>分析类型：基本面分析 · 写作规则依据 Skill 2.4</p>
+          <p>分析类型：基本面分析 · 写作规则依据 Skill 2.5</p>
               <div className="grid-2">
                 <div className="block">
                   <div className="block-title">研究标的</div>

@@ -62,5 +62,6 @@ def peer_table(snapshot):
             except (ValueError, InvalidOperation):
                 continue
     for dates, group in sorted(groups.items(), reverse=True):
-        if len(group) >= 3:
+        # 门禁 B13 要求可比公司表「≤3 家」即可，≥1 家同行估值即生成表格。
+        if len(group) >= 1:
             return dates, [x[0] for x in group.values()], sorted({x[1] for x in group.values()})
